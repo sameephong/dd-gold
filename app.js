@@ -4,7 +4,7 @@
 'use strict';
 const CFG = window.DD_CONFIG || {};
 const DEMO = !CFG.SUPABASE_URL;
-const APP_VERSION = '1.17.0';
+const APP_VERSION = '1.18.0';
 
 // ---------------------------------------------------------------- utils
 const $ = (s, el = document) => el.querySelector(s);
@@ -475,10 +475,18 @@ function tiersFor(metal) {
   }
   return t.sort((a, b) => a.pct - b.pct);
 }
+// ขาดจากขั้นบนไม่เกินค่านี้ (%) ให้ใช้ราคาขั้นบน เช่น 96.43 → ราคาขั้น 96.5
+const snapTol = () => { const v = S.settings && S.settings.prices && S.settings.prices.snap_tol; return v == null || v === '' ? 0.2 : Math.max(0, num(v)); };
+function snapNote(metal, pct) {
+  pct = num(pct); const t = tiersFor(metal); if (!pct || S.settings.prices.rule === 'avg' || t.some(x => x.pct === pct)) return '';
+  const up = t.find(x => x.pct > pct); if (!up || up.pct - pct > snapTol() + 1e-9) return '';
+  return `${pct}% ขาดขั้น ${up.pct}% แค่ ${+(up.pct - pct).toFixed(2)} → คิดราคาขั้น ${up.pct}% (${money(up.price)}/ก.)`;
+}
 function priceFor(metal, pct) {
   pct = num(pct); const t = tiersFor(metal); if (!t.length || !pct) return 0;
   const exact = t.find(x => x.pct === pct); if (exact) return exact.price;
   const lower = t.filter(x => x.pct < pct).pop(), upper = t.find(x => x.pct > pct);
+  if (upper && S.settings.prices.rule !== 'avg' && upper.pct - pct <= snapTol() + 1e-9) return upper.price;   // ขาดนิดเดียว → ใช้ราคาขั้นบน
   if (!lower) return 0;                     // ต่ำกว่าขั้นต่ำสุด → ให้พนักงานใส่ราคาเอง
   if (!upper) return lower.price;
   if (S.settings.prices.rule === 'avg') return Math.round(lower.price + (upper.price - lower.price) * (pct - lower.pct) / (upper.pct - lower.pct));
@@ -541,9 +549,11 @@ function renderBuy() {
       <div class="seg metal">${metalEntries(M).map(([k, m]) => `<button data-metal="${k}" class="${e.metal === k ? 'on' : ''}">${esc(m.label)}</button>`).join('')}</div>
       <div class="chips">${(M[e.metal] && M[e.metal].kinds || []).filter(k => k.trim() !== 'อื่นๆ').map(k => `<button data-kind="${esc(k)}" class="${e.kind === k ? 'on' : ''}">${esc(k)}</button>`).join('')}<button data-kind="__other" class="${e.kind === '__other' ? 'on' : ''}">อื่นๆ…</button></div>
       <div id="kindOtherRow" ${e.kind === '__other' ? '' : 'hidden'}><label>ระบุชื่อชิ้นงาน<input id="kindOther" maxlength="40" placeholder="เช่น พระทองคำ, ตะขอ, จี้เพชรหลุด" value="${esc(e.kindOther || '')}"></label></div>
+      <div id="xrBox" data-xr="pre"></div>
       <div class="lbl">เปอร์เซ็นต์ (%) <span class="muted sm">${e.destination === 'lump' ? '· ก่อนหลอม' : ''}</span></div>
       <div class="chips pct">${tiers.map(t => `<button data-pct="${t.pct}" class="${num(e.pct) === t.pct ? 'on' : ''}">${t.pct}%<small>${money(t.price)}</small></button>`).join('')}
         <input id="pct" inputmode="decimal" placeholder="ใส่เอง" value="${esc(e.pct)}" class="pct-in"></div>
+      <div class="snap-note" id="snapNote">${esc(snapNote(e.metal, e.pct))}</div>
       <div class="grid3">
         <label>น้ำหนัก (กรัม)${e.destination === 'lump' ? ' ก่อนหลอม' : ''}<input id="weight" inputmode="decimal" value="${esc(e.weight)}" placeholder="0.00"></label>
         <label>ราคา/กรัม<input id="price" inputmode="decimal" value="${esc(e.price)}" placeholder="0" class="${e.priceEdited ? 'edited' : ''}"></label>
@@ -590,13 +600,13 @@ function bindBuy() {
   const cc = $('#clearCust'); if (cc) cc.onclick = () => { B.customer = null; renderBuy(); };
   const ph = $('#phone'); if (ph) ph.oninput = () => { B.customer.phone = ph.value.trim(); };
 
-  $$('[data-metal]').forEach(b => b.onclick = () => { e.metal = b.dataset.metal; e.kind = (metals()[e.metal].kinds || []).filter(k => k.trim() !== 'อื่นๆ')[0] || '__other'; e.pct = ''; e.priceEdited = false; e.amountEdited = false; e.price = ''; e.amount = ''; renderBuy(); });
+  $$('[data-metal]').forEach(b => b.onclick = () => { e.metal = b.dataset.metal; e.kind = (metals()[e.metal].kinds || []).filter(k => k.trim() !== 'อื่นๆ')[0] || '__other'; e.pct = ''; e.xrf = null; e.priceEdited = false; e.amountEdited = false; e.price = ''; e.amount = ''; renderBuy(); });
   $$('[data-kind]').forEach(b => b.onclick = () => { e.kind = b.dataset.kind; $$('[data-kind]').forEach(x => x.classList.toggle('on', x === b));
     const row = $('#kindOtherRow'); if (row) { row.hidden = e.kind !== '__other'; if (e.kind === '__other') $('#kindOther').focus(); } });
   if ($('#kindOther')) $('#kindOther').oninput = (ev) => { e.kindOther = ev.target.value; };
   $$('[data-dest]').forEach(b => b.onclick = () => { e.destination = b.dataset.dest; renderBuy(); });
-  $$('[data-pct]').forEach(b => b.onclick = () => { e.pct = b.dataset.pct; $('#pct').value = e.pct; $$('[data-pct]').forEach(x => x.classList.toggle('on', x === b)); e.priceEdited = false; recalc(); $('#weight').focus(); });
-  $('#pct').oninput = (ev) => { e.pct = ev.target.value; $$('[data-pct]').forEach(x => x.classList.toggle('on', num(x.dataset.pct) === num(e.pct))); e.priceEdited = false; recalc(); };
+  $$('[data-pct]').forEach(b => b.onclick = () => { e.pct = b.dataset.pct; e.xrf = null; $('#pct').value = e.pct; $$('[data-pct]').forEach(x => x.classList.toggle('on', x === b)); e.priceEdited = false; recalc(); $('#weight').focus(); });
+  $('#pct').oninput = (ev) => { e.pct = ev.target.value; e.xrf = null; $$('[data-pct]').forEach(x => x.classList.toggle('on', num(x.dataset.pct) === num(e.pct))); e.priceEdited = false; recalc(); };
   $('#weight').oninput = (ev) => { e.weight = ev.target.value; recalc(); };
   $('#price').oninput = (ev) => { e.price = ev.target.value; e.priceEdited = true; ev.target.classList.add('edited'); e.amountEdited = false; recalc(); };
   $('#amount').oninput = (ev) => { e.amount = ev.target.value; e.amountEdited = true; ev.target.classList.add('edited'); };
@@ -605,6 +615,10 @@ function bindBuy() {
   $$('[data-del]').forEach(b => b.onclick = () => { B.items.splice(+b.dataset.del, 1); B.cash = null; renderBuy(); });
 
   $('#note').oninput = (ev) => { B.note = ev.target.value; };
+  xrMount($('#xrBox'), () => e.metal, (pct, x) => {
+    e.pct = String(pct); e.xrf = x; $('#pct').value = e.pct; $$('[data-pct]').forEach(b => b.classList.toggle('on', num(b.dataset.pct) === pct));
+    e.priceEdited = false; e.amountEdited = false; recalc(); $('#weight').focus();
+  });
   bindJobHead();
   $('#jbQuote').onclick = () => printQuote(B);
   $('#jbDecline').onclick = () => declineJob(B);
@@ -619,6 +633,7 @@ function bindBuy() {
 }
 function recalc() {
   const e = S.buy.entry;
+  if ($('#snapNote')) $('#snapNote').textContent = snapNote(e.metal, e.pct);
   if (!e.priceEdited) { const p = priceFor(e.metal, e.pct); e.price = p ? String(p) : ''; $('#price').value = e.price; $('#price').classList.remove('edited'); }
   if (!e.amountEdited) { const a = roundAmt(num(e.weight) * num(e.price)); e.amount = a ? String(a) : ''; $('#amount').value = e.amount; $('#amount').classList.remove('edited'); }
 }
@@ -631,9 +646,107 @@ function addItem() {
   if (e.kind === '__other' && !kind) { toast('ระบุชื่อชิ้นงาน (เช่น พระทองคำ)', 'err'); const k = $('#kindOther'); if (k) k.focus(); return; }
   const lump = e.destination === 'lump';
   S.buy.items.push({ metal: e.metal, kind, pct: num(e.pct), weight: num(e.weight), price_per_g: num(e.price), amount: num(e.amount), destination: e.destination,
-    pre_weight: lump ? num(e.weight) : null, pre_pct: lump ? num(e.pct) : null, pre_price: num(e.price), pre_amount: num(e.amount), price_edited: e.priceEdited || e.amountEdited });
-  Object.assign(e, { pct: '', weight: '', price: '', amount: '', pre_weight: '', priceEdited: false, amountEdited: false, kindOther: '' });
+    pre_weight: lump ? num(e.weight) : null, pre_pct: lump ? num(e.pct) : null, pre_price: num(e.price), pre_amount: num(e.amount), price_edited: e.priceEdited || e.amountEdited, ...(e.xrf ? { xrf: e.xrf } : {}) });
+  Object.assign(e, { xrf: null, pct: '', weight: '', price: '', amount: '', pre_weight: '', priceEdited: false, amountEdited: false, kindOther: '' });
   S.buy.cash = null; renderBuy();
+}
+
+// ----- ตัวช่วยบนคอมร้าน (DD Helper): X-ray · สแกนนิ้ว · อ่านบัตร
+// เรียกเฉพาะเครื่องที่กด "เชื่อมอุปกรณ์" แล้ว มือถือจะได้ไม่ขึ้นถามสิทธิ์โดยไม่จำเป็น
+const helperOn = () => !!load('dd_helper_on', false);
+async function helperGet(path, ms = 5000) {
+  const ctrl = new AbortController(), t = setTimeout(() => ctrl.abort(), ms);
+  try { return await fetch((CFG.HELPER_URL || 'http://127.0.0.1:8765') + path, { signal: ctrl.signal, cache: 'no-store' }).then(x => x.json()); } finally { clearTimeout(t); }
+}
+const EL_TH = { Au: 'ทอง', Ag: 'เงิน', Pt: 'แพลทินัม', W: 'ทังสเตน', Ir: 'อิริเดียม', Ru: 'รูทีเนียม', Os: 'ออสเมียม' };
+const XR_MAX_AGE = 15 * 60e3;   // ผลเก่ากว่านี้ไม่ให้ใช้ ต้องวัดใหม่
+const xrMain = (metal) => ({ silver: 'Ag', platinum: 'Pt' }[metal] || 'Au');
+const xrUsed = () => load('dd_xr_used', []);
+const xrMarkUsed = (id) => store('dd_xr_used', [...xrUsed().filter(x => x !== id), id].slice(-30));
+function xrWarn(els) {
+  const w = [];
+  if (num(els.W) >= 0.5) w.push(`พบทังสเตน (W) ${num(els.W).toFixed(2)}% — อาจยัดไส้ ควรตรวจซ้ำหรือหลอมก่อนตีราคา`);
+  const pgm = ['Ir', 'Ru', 'Os'].filter(k => num(els[k]) >= 1);
+  if (pgm.length) w.push(`พบ${pgm.map(k => `${EL_TH[k]} (${k}) ${num(els[k]).toFixed(2)}%`).join(', ')} — โลหะหนักผสม อาจไม่ละลายรวมกับทอง ควรตรวจซ้ำ`);
+  return w;
+}
+const xrAgo = (ms) => { const s = Math.max(0, Math.round(ms / 1000)); return s < 60 ? s + ' วินาทีที่แล้ว' : s < 3600 ? Math.floor(s / 60) + ' นาทีที่แล้ว' : 'เกิน 1 ชั่วโมงแล้ว'; };
+let xrTimer = null, xrMounts = [];
+function xrMount(el, metal, onUse, label) {
+  if (!el || !helperOn()) return;
+  xrMounts = xrMounts.filter(m => m.el.isConnected); xrMounts.push({ el, metal, onUse, label: label || 'ใช้ผลนี้' });
+  clearTimeout(xrTimer); xrTimer = setTimeout(xrTick, 0);
+}
+async function xrTick(force) {
+  clearTimeout(xrTimer);
+  xrMounts = xrMounts.filter(m => m.el.isConnected); if (!xrMounts.length) return;
+  let r = null; try { r = await helperGet('/xrf'); } catch (e) { r = { ok: false, error: 'NO_HELPER' }; }
+  if (!(r.error === 'XRF_WRITING')) { S.xr = r; S.xrGot = Date.now(); }
+  xrMounts.filter(m => m.el.isConnected).forEach(m => xrDraw(m, force));
+  clearTimeout(xrTimer); xrTimer = setTimeout(xrTick, r.error === 'NO_HELPER' ? 15000 : 3000);
+}
+const XR_ERR = { NO_HELPER: 'ไม่พบ DD Helper — เปิดโปรแกรมในคอมร้านก่อน', NO_XRF: 'ไม่พบไฟล์ผลของเครื่อง X-ray', XRF_BAD: 'อ่านผล X-ray ไม่ได้ ลองวัดใหม่', KARAT_MODE: 'เครื่อง X-ray ตั้งเป็นกะรัต — เปลี่ยนเป็น % ก่อน' };
+function xrDraw(m, force) {
+  const r = S.xr; if (!r) return;
+  if (!r.ok) { const h = `<div class="xr off">⚡ X-ray: ${esc(XR_ERR[r.error] || r.error || '')}</div>`; if (m.last !== h) m.el.innerHTML = m.last = h; return; }
+  const d = r.data, age = num(d.age_s) * 1000 + (Date.now() - S.xrGot), key = xrMain(m.metal()), v = num(d.els[key]);
+  const warn = xrWarn(d.els), used = xrUsed().includes(d.id), old = age > XR_MAX_AGE;
+  const els = Object.entries(d.els).filter(x => num(x[1]) > 0).sort((a, b) => b[1] - a[1]);
+  const head = `<div class="xr-h"><span>⚡ ผลจากเครื่อง X-ray</span><span class="muted sm">วัดเมื่อ ${esc(thTime(d.at))} · <span data-xrage>${xrAgo(age)}</span></span></div>`;
+  let h;
+  if (old) h = `<div class="xr off">⚡ X-ray: ผลล่าสุดวัดเมื่อ ${esc(thDateTime(d.at))} (เก่าเกิน 15 นาที) — วัดชิ้นนี้ใหม่ ผลจะขึ้นเอง</div>`;
+  else {
+    h = `<div class="xr ${warn.length || !v ? 'bad' : ''} ${used ? 'used' : ''}">${head}
+      <div class="xr-au">${v.toFixed(2)}% <small>${EL_TH[key]} (${key})</small></div>
+      <div class="xr-el">${els.map(([k, x]) => `<span class="${(k === 'W' && x >= .5) || (['Ir', 'Ru', 'Os'].includes(k) && x >= 1) ? 'w' : ''}">${esc(k)} ${num(x).toFixed(2)}</span>`).join('')}</div>
+      ${!v ? `<div class="xr-w">⚠️ ไม่พบ${EL_TH[key]}ในชิ้นนี้</div>` : ''}${warn.map(x => `<div class="xr-w">⚠️ ${esc(x)}</div>`).join('')}
+      ${used ? '<p class="muted sm">✓ ผลนี้ใช้ไปแล้ว — ถ้าเป็นชิ้นใหม่ให้วัดก่อน</p>' : ''}
+      <div class="row"><button class="btn ${used || warn.length ? 'ghost' : 'gold'} grow" data-xruse ${v ? '' : 'disabled'}>${used ? 'ใช้ผลเดิมซ้ำ' : warn.length ? m.label + ' (มีคำเตือน)' : '✓ ' + m.label}</button><button class="btn ghost" data-xrre>↻ ดึงใหม่</button></div></div>`;
+  }
+  const sig = [d.id, key, used, old].join('|');
+  if (m.sig === sig && m.last && !force) { const a = m.el.querySelector('[data-xrage]'); if (a) a.textContent = xrAgo(age); return; }
+  m.sig = sig; m.last = h; m.el.innerHTML = h;
+  const u = m.el.querySelector('[data-xruse]'), re = m.el.querySelector('[data-xrre]');
+  if (u) u.onclick = () => { xrMarkUsed(d.id); m.onUse(v, { at: d.at, els: Object.fromEntries(els) }); toast(`ใส่ ${v}% จาก X-ray แล้ว`, warn.length ? 'warn' : 'ok'); xrMounts.forEach(x => xrDraw(x)); };
+  if (re) re.onclick = () => xrTick(true);
+}
+
+// ----- ลายนิ้วมือแทนลายเซ็น: ทำเป็นภาพขนาดตายตัว 301×421 เก็บช่องเดียวกับลายเซ็น (ไม่ต้องแก้ฐานข้อมูล)
+const FP_W = 301, FP_H = 421;
+function isFinger(sig) {   // อ่านขนาดภาพจากหัวไฟล์ PNG
+  try { const m = /^data:image\/png;base64,(.{32})/.exec(sig || ''); if (!m) return false; const b = atob(m[1]), n = (i) => (b.charCodeAt(i) << 24 | b.charCodeAt(i + 1) << 16 | b.charCodeAt(i + 2) << 8 | b.charCodeAt(i + 3)); return n(16) === FP_W && n(20) === FP_H; } catch (e) { return false; }
+}
+const sigWord = (sig) => isFinger(sig) ? 'พิมพ์ลายนิ้วมือ' : 'เซ็นอิเล็กทรอนิกส์';
+const FP_ERR = { NO_DRIVER: 'คอมนี้ยังไม่ได้ลงไดรเวอร์ ZK9500', NO_DEVICE: 'ไม่พบเครื่องสแกนนิ้ว — เช็กสาย USB', DEVICE_IN_USE: 'เครื่องสแกนนิ้วถูกโปรแกรมอื่นใช้อยู่ — ปิดโปรแกรม Demo ก่อน', FINGER_TIMEOUT: 'ไม่พบนิ้ว หรือลายไม่ชัด — เช็ดนิ้วแล้วลองใหม่', BUSY: 'เครื่องกำลังสแกนอยู่ รอสักครู่', NO_HELPER: 'ไม่พบ DD Helper — เปิดโปรแกรมในคอมร้านก่อน' };
+function fingerModal(onOk) {
+  const w = document.createElement('div'); w.className = 'fp-m'; let img = null, run = 0;
+  w.innerHTML = `<div class="fp-c" role="dialog" aria-modal="true"><h2>👆 พิมพ์ลายนิ้วมือแทนลายเซ็น</h2>
+    <div class="fp-g"><div class="fp-i" id="fpI"></div><div class="grow"><div id="fpS"></div>
+      <label>นิ้วที่ใช้<select id="fpF">${['นิ้วหัวแม่มือขวา', 'นิ้วหัวแม่มือซ้าย', 'นิ้วชี้ขวา', 'นิ้วชี้ซ้าย', 'นิ้วอื่น'].map(x => `<option>${x}</option>`).join('')}</select></label>
+      <p class="muted sm">วางนิ้วบนกระจกเครื่องสแกน กดเบาๆ ค้างไว้จนภาพขึ้น</p></div></div>
+    <label class="chk-row"><input type="checkbox" id="fpC"> ลูกค้ายินยอมให้เก็บภาพลายนิ้วมือไว้กับเอกสารใบนี้</label>
+    <div class="row"><button class="btn ghost" id="fpX">ยกเลิก</button><button class="btn ghost" id="fpR">↻ สแกนใหม่</button><button class="btn gold grow" id="fpOk" disabled>✓ ใช้ลายนิ้วมือนี้</button></div></div>`;
+  document.body.appendChild(w);
+  const q = (s) => w.querySelector(s), st = (t, k) => { q('#fpS').innerHTML = `<div class="banner ${k}">${esc(t)}</div>`; }, chk = () => { q('#fpOk').disabled = !(img && q('#fpC').checked); };
+  const scan = async () => {
+    const me_ = ++run; img = null; chk(); q('#fpI').innerHTML = '<span class="spin big"></span>'; q('#fpI').classList.remove('ok'); q('#fpR').disabled = true; st('กำลังรอนิ้ว... วางนิ้วได้เลย', 'info');
+    let r; try { r = await helperGet('/finger', 25000); } catch (e) { r = { ok: false, error: 'NO_HELPER' }; }
+    if (me_ !== run || !w.isConnected) return;
+    q('#fpR').disabled = false;
+    const im = r.ok ? await imgLoad(r.data.image) : null;
+    if (!im) { q('#fpI').innerHTML = ''; return st(FP_ERR[r.error] || 'สแกนไม่สำเร็จ ลองใหม่', 'warn'); }
+    img = im; q('#fpI').innerHTML = ''; q('#fpI').appendChild(im); q('#fpI').classList.add('ok'); st('✓ ได้ลายนิ้วมือชัดเจนแล้ว', 'ok'); chk();
+  };
+  q('#fpC').onchange = chk; q('#fpR').onclick = scan; q('#fpX').onclick = () => { run++; w.remove(); };
+  q('#fpOk').onclick = () => {
+    const c = document.createElement('canvas'); c.width = FP_W; c.height = FP_H; const g = c.getContext('2d');
+    g.fillStyle = '#fff'; g.fillRect(0, 0, FP_W, FP_H);
+    const k = Math.min((FP_W - 8) / img.naturalWidth, (FP_H - 48) / img.naturalHeight), iw = img.naturalWidth * k, ih = img.naturalHeight * k;
+    g.drawImage(img, (FP_W - iw) / 2, 4, iw, ih);
+    g.fillStyle = '#000'; g.font = '600 25px "IBM Plex Sans Thai", sans-serif'; g.textAlign = 'center'; g.fillText(q('#fpF').value, FP_W / 2, FP_H - 13);
+    w.remove(); onOk(c.toDataURL('image/png'));
+  };
+  scan();
 }
 
 // ----- card reader
@@ -644,6 +757,7 @@ async function readCard(onRead) {
     const ctrl = new AbortController(); const t = setTimeout(() => ctrl.abort(), 20000);
     const r = await fetch((CFG.HELPER_URL || 'http://127.0.0.1:8765') + '/card', { signal: ctrl.signal }).then(x => x.json()).finally(() => clearTimeout(t));
     if (!r.ok) throw new Error(r.error || 'อ่านบัตรไม่สำเร็จ');
+    store('dd_helper_on', true);
     const d = r.data;
     let known = null;
     try { known = await idb.get('customers', d.cid); } catch (e) { /* ignore */ }
@@ -652,8 +766,8 @@ async function readCard(onRead) {
     toast('อ่านบัตรสำเร็จ');
   } catch (e) {
     busy(btn, false);
-    const msg = (e.name === 'TypeError' || e.name === 'AbortError') ? 'ไม่พบโปรแกรมเครื่องอ่านบัตร — เปิด "DD เครื่องอ่านบัตร" ในคอมก่อน' :
-      ({ NO_READER: 'ไม่พบเครื่องอ่านบัตร เช็กสาย USB', NO_CARD: 'ยังไม่ได้เสียบบัตร', READ_FAIL: 'อ่านบัตรไม่ได้ ลองถอดเสียบใหม่' }[e.message] || e.message);
+    const msg = (e.name === 'TypeError' || e.name === 'AbortError') ? 'ไม่พบโปรแกรมเครื่องอ่านบัตร — เปิด DD Helper ในคอมก่อน' :
+      ({ NO_READER: 'ไม่พบเครื่องอ่านบัตร เช็กสาย USB', NO_CARD: 'ยังไม่ได้เสียบบัตร', READ_FAIL: 'อ่านบัตรไม่ได้ ลองถอดเสียบใหม่', NOT_THAI_ID: 'บัตรนี้ไม่ใช่บัตรประชาชนไทย', BUSY: 'กำลังอ่านบัตรอยู่ รอสักครู่' }[e.message] || e.message);
     if (hint) hint.textContent = msg; toast(msg, 'err');
   }
 }
@@ -873,6 +987,7 @@ function renderJobStage() {
   } else if (B.status === 'melted') {
     body = `<div class="card"><div class="card-h"><h2>⚖ ผลหลังหลอม</h2><span class="muted sm">ชั่ง + วัด % ก้อนที่หลอม</span></div>
       ${lumps.map((it, k) => `<div class="measure"><b>${k + 1}. ${esc((M[it.metal] || {}).label)} ${esc(it.kind || '')}</b> <span class="muted sm">ก่อนหลอม ${gram(it.pre_weight)} ก. · ${esc(it.pre_pct)}%</span>
+        <div data-xrlump="${k}"></div>
         <div class="grid2"><label>น้ำหนักหลังหลอม (ก.)<input data-aw="${k}" inputmode="decimal" value="${it.measured ? esc(it.weight) : ''}" placeholder="0.00"></label>
         <label>% หลังหลอม<input data-ap="${k}" inputmode="decimal" value="${it.measured ? esc(it.pct) : ''}" placeholder="${esc(it.pre_pct)}"></label></div></div>`).join('')}
       <table class="cmp"><thead><tr><th></th><th>ก่อนหลอม</th><th>หลังหลอม</th><th>ต่าง</th></tr></thead><tbody id="cmpBody">${compareRows(B)}</tbody></table>
@@ -917,7 +1032,8 @@ function renderJobStage() {
       $('#lossBox').innerHTML = !lumps.some(i => i.measured) ? '' : bad.length ? `<div class="banner warn" style="display:block">⚠️ น้ำหนักหายเกิน ${lossWarn()}% — ตรวจชั่งซ้ำก่อนแจ้งลูกค้า</div>`
         : `<div class="banner ok" style="display:block">✓ น้ำหนักหายไม่เกินเกณฑ์ ${lossWarn()}%</div>`;
     };
-    $$('[data-aw],[data-ap]').forEach(i => i.oninput = upd); upd();
+    $$('[data-aw],[data-ap]').forEach(i => i.oninput = () => { if (i.dataset.ap != null) delete lumps[+i.dataset.ap].xrf_post; upd(); }); upd();
+    lumps.forEach((it, k) => xrMount($(`[data-xrlump="${k}"]`), () => it.metal, (pct, x) => { $(`[data-ap="${k}"]`).value = pct; it.xrf_post = x; upd(); const w = $(`[data-aw="${k}"]`); if (!num(w.value)) w.focus(); }, 'ใส่เป็น % หลังหลอม'));
     $('#meltNote').oninput = (e) => { B.melt_note = e.target.value; };
     on('jbShow', () => { upd(); customerCompare(B); });
     on('jbMeasured', async () => {
@@ -1026,7 +1142,7 @@ function drawSigBox() {
   const el = $('#cf_sig'); if (!el) return;
   const B = S.buy, sm = signMode();
   el.innerHTML = B.signature
-    ? `<div class="sig-prev"><img src="${B.signature}" alt="ลายเซ็นลูกค้า"><span class="muted sm">ลายเซ็นผู้ขาย · ${thTime(B.signed_at)}</span></div>
+    ? `<div class="sig-prev"><img src="${B.signature}" alt="ลายเซ็นลูกค้า"><span class="muted sm">${isFinger(B.signature) ? 'ลายนิ้วมือผู้ขาย' : 'ลายเซ็นผู้ขาย'} · ${thTime(B.signed_at)}</span></div>
        <div class="row" style="gap:8px"><button class="btn ghost sm" id="sigAgain">↺ ให้เซ็นใหม่</button><button class="btn ghost sm" id="sigDel">ลบลายเซ็น</button></div>
        <label class="chk-row"><input type="checkbox" id="cf_consent" ${B.reviewed ? 'checked' : ''}> ลูกค้าตรวจรายการ น้ำหนัก ราคา และยืนยันขายแล้ว</label>`
     : `<button class="btn block sig-btn" id="sigGo">✍️ ให้ลูกค้าเซ็นชื่อ${sm === 'required' ? ' <span class="pill bad">ต้องเซ็น</span>' : ''}</button>`;
@@ -1042,7 +1158,7 @@ function signaturePad(onDone, T) {
   const w = document.createElement('div'); w.className = 'sigpad'; w.id = 'sigpad';
   w.innerHTML = `<div class="sp-top"><span>✍️ ${T && T.title ? T.title : 'ลูกค้ายืนยันการขาย'}</span><b>${esc(c.name || '')}</b><span class="sp-desc">${esc(desc)}</span><span class="sp-amt">${money(T ? T.amount : buyTotal())} ฿</span></div>
     <div class="sp-paper"><div class="sp-hint">เซ็นชื่อตรงไหนก็ได้บนหน้านี้</div><canvas id="spc"></canvas></div>
-    <div class="sp-bar"><button class="btn ghost" id="spCancel">✕ ยกเลิก</button><button class="btn ghost" id="spClear">↺ ล้าง เซ็นใหม่</button><button class="btn gold grow" id="spDone">✓ เซ็นเสร็จ</button></div>`;
+    <div class="sp-bar"><button class="btn ghost" id="spCancel">✕ ยกเลิก</button><button class="btn ghost" id="spClear">↺ ล้าง เซ็นใหม่</button>${helperOn() ? '<button class="btn ghost fp-btn" id="spFinger">👆 เซ็นไม่ได้ → สแกนลายนิ้วมือ</button>' : ''}<button class="btn gold grow" id="spDone">✓ เซ็นเสร็จ</button></div>`;
   document.body.appendChild(w);
   const cv = $('#spc'), paper = w.querySelector('.sp-paper'), dpr = Math.max(1, window.devicePixelRatio || 1);
   let ctx, strokes = [], cur = null, len = 0, lastRaw = null;
@@ -1075,6 +1191,7 @@ function signaturePad(onDone, T) {
   window.addEventListener('resize', size); size();
   $('#spClear').onclick = () => { strokes = []; len = 0; redraw(); w.querySelector('.sp-hint').style.opacity = 1; };
   $('#spCancel').onclick = () => { close(); if (onDone && S.buy && S.buy.reviewed) reviewOverlay(S.buy); };
+  if ($('#spFinger')) $('#spFinger').onclick = () => fingerModal((im) => { B.signature = im; B.signed_at = now().toISOString(); close(); if (onDone) onDone(); else drawSigBox(); });
   $('#spDone').onclick = () => {
     if (!strokes.length || len < 60) return toast('ลายเซ็นสั้นเกินไป — ให้ลูกค้าเซ็นใหม่อีกครั้ง', 'err');
     let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
@@ -1153,9 +1270,9 @@ function receiptHtml(b, staff, copyLabel) {
     ${b.note ? `<div class="r-s">หมายเหตุ: ${esc(b.note)}</div>` : ''}
     <div class="r-hr"></div>
     <div class="r-s r-j">${esc(rc.consent || '')}</div>
-    ${b.signature ? `<div class="r-sigimg"><img src="${b.signature}" alt=""></div>` : ''}
+    ${b.signature ? `<div class="r-sigimg${isFinger(b.signature) ? ' fp' : ''}"><img src="${b.signature}" alt=""></div>` : ''}
     <div class="r-sign${b.signature ? ' r-signed' : ''}"><span>ลงชื่อ</span><i></i><span>ผู้ขาย</span></div>
-    <div class="r-c r-s">(${esc(c.name)})${b.signature && b.signed_at ? ` · เซ็นอิเล็กทรอนิกส์ ${esc(thTime(b.signed_at))}` : ''}</div>
+    <div class="r-c r-s">(${esc(c.name)})${b.signature && b.signed_at ? ` · ${sigWord(b.signature)} ${esc(thTime(b.signed_at))}` : ''}</div>
     <div class="r-sign"><span>ลงชื่อ</span><i><b class="r-bname">${esc(buyerName(b, staff))}</b></i><span>ผู้รับซื้อ</span></div>
     <div class="r-hr"></div>
     <div class="r-c r-s">${esc(shop.footer || '')}</div>
@@ -1249,9 +1366,9 @@ async function receiptCanvas(b, staff, copyLabel) {
   if (b.pay_transfer) { LR('รับโอน', money(b.pay_transfer)); T(b.pay_bank ? 'โอนเข้า ' + b.pay_bank : '', { s: 18, wrap: 1 }); }
   if (b.note) T('หมายเหตุ: ' + b.note, { s: 18, wrap: 1 });
   HR(); T(rc.consent, { s: 18, wrap: 1 });
-  if (sig) { SP(10); ops.push({ k: 'img', im: sig, w: 230, maxh: 90 }); SP(-26); } else SP(34);
+  if (sig && sig.naturalWidth === FP_W && sig.naturalHeight === FP_H) { SP(10); ops.push({ k: 'img', im: sig, w: 200, maxh: 230 }); SP(4); } else if (sig) { SP(10); ops.push({ k: 'img', im: sig, w: 230, maxh: 90 }); SP(-26); } else SP(34);
   ops.push({ k: 'sign', a: 'ลงชื่อ', r: 'ผู้ขาย' });
-  T('(' + (c.name || '') + ')', { s: 18, c: 1, wrap: 1 }); if (b.signature && b.signed_at) T('เซ็นอิเล็กทรอนิกส์ ' + thTime(b.signed_at), { s: 18, c: 1 });
+  T('(' + (c.name || '') + ')', { s: 18, c: 1, wrap: 1 }); if (b.signature && b.signed_at) T(sigWord(b.signature) + ' ' + thTime(b.signed_at), { s: 18, c: 1 });
   SP(16); ops.push({ k: 'sign', a: 'ลงชื่อ', r: 'ผู้รับซื้อ', mid: buyerName(b, staff) });
   HR(); T(shop.footer, { s: 20, c: 1, wrap: 1 }); T(b.bill_no, { s: 18, c: 1 }); SP(10);
   return opsCanvas(ops);
@@ -1563,7 +1680,7 @@ function pawnSlip(kind, t) {
     ${sell ? `<div class="r-row r-b r-l"><span>ราคาขายตั๋ว</span><span>${money(t.sold_price)}</span></div>`
       : `<div class="r-row r-b r-l"><span>จ่ายผู้ขาย</span><span>${money(t.pay_amount)}</span></div>${num(t.pay_cash) ? `<div class="r-row r-s"><span>เงินสด</span><span>${money(t.pay_cash)}</span></div>` : ''}${num(t.pay_transfer) ? `<div class="r-row r-s"><span>โอน</span><span>${money(t.pay_transfer)}</span></div>` : ''}`}
     <div class="r-hr"></div><div class="r-s r-j">${sell ? 'ผู้ซื้อรับตั๋วจำนำข้างต้นไว้แล้ว และรับทราบเงื่อนไข/วันครบกำหนดของโรงรับจำนำ' : 'ข้าพเจ้าขอโอนสิทธิ์ในตั๋วจำนำข้างต้นให้ร้าน และยืนยันว่าเป็นผู้จำนำตัวจริง ทรัพย์ในตั๋วเป็นของข้าพเจ้าโดยชอบด้วยกฎหมาย'}</div>
-    ${!sell && t.signature ? `<div class="r-sigimg"><img src="${t.signature}"></div>` : ''}
+    ${!sell && t.signature ? `<div class="r-sigimg${isFinger(t.signature) ? ' fp' : ''}"><img src="${t.signature}"></div>` : ''}
     <div class="r-sign"><span>ลงชื่อ</span><i></i><span>${sell ? 'ผู้ซื้อ' : 'ผู้ขาย'}</span></div><div class="r-c r-s">(${esc(sell ? b.name || '' : c.name || '')})</div>
     <div class="r-sign"><span>ลงชื่อ</span><i><b class="r-bname">${esc(staff)}</b></i><span>${sell ? 'ผู้ขาย' : 'ผู้รับซื้อ'}</span></div>`;
   const opsFn = async () => {
@@ -1577,7 +1694,7 @@ function pawnSlip(kind, t) {
     if (sell) LR('ราคาขายตั๋ว', money(t.sold_price) + ' บาท', { s: 26, b: 1 });
     else { LR('จ่ายผู้ขาย', money(t.pay_amount) + ' บาท', { s: 26, b: 1 }); if (num(t.pay_cash)) LR('เงินสด', money(t.pay_cash)); if (num(t.pay_transfer)) LR('โอน', money(t.pay_transfer)); }
     HR(); T(sell ? 'ผู้ซื้อรับตั๋วจำนำข้างต้นไว้แล้ว และรับทราบเงื่อนไข/วันครบกำหนดของโรงรับจำนำ' : 'ข้าพเจ้าขอโอนสิทธิ์ในตั๋วจำนำข้างต้นให้ร้าน และยืนยันว่าเป็นผู้จำนำตัวจริง ทรัพย์ในตั๋วเป็นของข้าพเจ้าโดยชอบด้วยกฎหมาย', { s: 18, wrap: 1 });
-    if (sig) { SP(10); ops.push({ k: 'img', im: sig, w: 230, maxh: 90 }); SP(-26); } else SP(34);
+    if (sig && sig.naturalWidth === FP_W && sig.naturalHeight === FP_H) { SP(10); ops.push({ k: 'img', im: sig, w: 200, maxh: 230 }); SP(4); } else if (sig) { SP(10); ops.push({ k: 'img', im: sig, w: 230, maxh: 90 }); SP(-26); } else SP(34);
     ops.push({ k: 'sign', a: 'ลงชื่อ', r: sell ? 'ผู้ซื้อ' : 'ผู้ขาย' }); T('(' + ((sell ? b.name : c.name) || '') + ')', { s: 18, c: 1 });
     SP(16); ops.push({ k: 'sign', a: 'ลงชื่อ', r: sell ? 'ผู้ขาย' : 'ผู้รับซื้อ', mid: staff });
     HR(); T(shop.footer, { s: 20, c: 1, wrap: 1 }); T(t.doc_no, { s: 18, c: 1 }); SP(10);
@@ -2638,7 +2755,10 @@ function renderMore() {
   ];
   shell('เพิ่มเติม', `<div class="card list">${items.map(i => `<button class="list-row" data-go3="${i[0]}"><b>${i[1]}</b><span class="muted sm">${i[2]} ›</span></button>`).join('')}</div>
     <div class="card"><h2>เครื่องนี้</h2><p class="muted sm">เครื่อง ${esc(S.device.device_id)} · ${esc(S.device.name)} · เวอร์ชัน ${APP_VERSION}${DEMO ? ' · โหมดทดลอง' : ''}</p>
-    <div class="row"><button class="btn ghost" id="testPrint">ทดสอบพิมพ์</button><button class="btn ghost" id="testCard">ทดสอบเครื่องอ่านบัตร</button></div></div>
+    <div class="row"><button class="btn ghost" id="testPrint">ทดสอบพิมพ์</button></div></div>
+    <div class="card"><h2>อุปกรณ์คอมร้าน</h2><p class="muted sm">X-ray · สแกนนิ้ว · อ่านบัตร — ใช้ได้เฉพาะคอมที่เปิดโปรแกรม DD Helper</p>
+    <div id="hwSt">${helperOn() ? '<p class="muted sm">เครื่องนี้เชื่อมไว้แล้ว</p>' : ''}</div>
+    <div class="row"><button class="btn" id="hwTest">${helperOn() ? 'เช็กอุปกรณ์' : 'เชื่อมอุปกรณ์'}</button>${helperOn() ? '<button class="btn ghost" id="hwOff">เลิกเชื่อมเครื่องนี้</button>' : ''}</div></div>
     <div class="card"><h2>เครื่องพิมพ์ใบเสร็จ</h2>
     <label class="chk-row"><input type="checkbox" id="btOn" ${btOn() ? 'checked' : ''}> <span>พิมพ์ผ่าน<b>บลูทูธ</b> (เครื่อง Y58) — ไม่ต้องลงไดรเวอร์</span></label>
     <p class="muted sm" id="btSt">${navigator.bluetooth ? (BT.ch ? 'เชื่อมอยู่: ' + esc(load('dd_bt_name', '')) : (load('dd_bt_name', '') ? 'เครื่องที่ใช้ล่าสุด: ' + esc(load('dd_bt_name', '')) + ' (ยังไม่ได้เชื่อมรอบนี้)' : 'ยังไม่ได้เชื่อมเครื่องพิมพ์')) : 'เบราว์เซอร์นี้ไม่รองรับบลูทูธ — ใช้ Google Chrome'}</p>
@@ -2647,7 +2767,16 @@ function renderMore() {
   $('#btPair').onclick = async () => { if (!navigator.bluetooth) return toast('ใช้ Google Chrome เพื่อเชื่อมบลูทูธ', 'err'); try { await btPick(); renderMore(); } catch (e) { if (e.name !== 'NotFoundError') toast('เชื่อมไม่สำเร็จ: ' + e.message, 'err'); } };
   $$('[data-go3]').forEach(b => b.onclick = () => b.dataset.go3 === 'todayprice' ? dailyPriceModal() : go(b.dataset.go3));
   $('#testPrint').onclick = () => printReceipt({ bill_no: 'TEST-0000', created_at: now().toISOString(), staff_code: me().code, customer: { name: 'ทดสอบพิมพ์', id_card: '1234567890123' }, items: [{ metal: 'gold', kind: 'ทดสอบ', pct: 96.5, weight: 1, price_per_g: 1000, amount: 1000 }], total: 1000, pay_cash: 1000, pay_transfer: 0 }, me());
-  $('#testCard').onclick = async () => { try { const r = await fetch((CFG.HELPER_URL || 'http://127.0.0.1:8765') + '/status').then(x => x.json()); toast(r.reader ? 'เจอเครื่องอ่าน: ' + r.reader : 'โปรแกรมทำงาน แต่ไม่เจอเครื่องอ่านบัตร', r.reader ? 'ok' : 'warn'); } catch (e) { toast('ไม่พบโปรแกรมเครื่องอ่านบัตรในเครื่องนี้', 'err'); } };
+  if ($('#hwOff')) $('#hwOff').onclick = () => { store('dd_helper_on', null); renderMore(); };
+  $('#hwTest').onclick = async (ev) => {
+    busy(ev.target, true);
+    try {
+      const r = await helperGet('/status', 30000); store('dd_helper_on', true);
+      const row = (ok, n, t) => `<div class="hw-row"><b class="${ok ? 'okc' : 'bad'}">${ok ? '✓' : '✕'}</b><span>${n}</span><span class="muted sm">${esc(t)}</span></div>`;
+      $('#hwSt').innerHTML = row(r.xrf, 'เครื่อง X-ray', r.xrf ? 'เจอไฟล์ผลตรวจ' : XR_ERR.NO_XRF) + row(r.finger === 'OK', 'เครื่องสแกนนิ้ว', r.finger === 'OK' ? 'พร้อมใช้' : FP_ERR[r.finger] || r.finger || '') + row(!!r.reader, 'เครื่องอ่านบัตร', r.reader || 'ไม่พบเครื่อง — เช็กสาย USB');
+    } catch (e) { $('#hwSt').innerHTML = '<div class="banner warn">ไม่พบ DD Helper — เปิดโปรแกรมก่อน และถ้าเบราว์เซอร์ถามสิทธิ์ให้กด "อนุญาต"</div>'; }
+    busy(ev.target, false);
+  };
 }
 
 // ---------------------------------------------------------------- ชื่อจริง-นามสกุล (บังคับกรอก)
@@ -2760,6 +2889,8 @@ function renderSettings() {
       <label>ราคาสมาคม รับซื้อทองรูปพรรณ 96.5% (บาทละ)<input id="assocP" inputmode="decimal" value="${esc(P.assoc_buy_per_baht || '')}"></label>
       <p class="muted sm" id="assocCalc"></p>
       <label>ถ้า % อยู่ระหว่างขั้น<select id="rule"><option value="lower" ${P.rule !== 'avg' ? 'selected' : ''}>ใช้ราคาขั้นที่ต่ำกว่า (ปลอดภัย)</option><option value="avg" ${P.rule === 'avg' ? 'selected' : ''}>เฉลี่ยตามสัดส่วนระหว่างขั้น</option></select></label>
+      <label>ขาดจากขั้นบนไม่เกินกี่ % ให้ใช้ราคาขั้นบน (0 = ไม่ปัด)<input id="snapTol" inputmode="decimal" value="${esc(P.snap_tol == null ? 0.2 : P.snap_tol)}"></label>
+      <p class="muted sm">เช่น ตั้ง 0.2 → วัดได้ 96.43% คิดราคาขั้น 96.5% · ในใบรับซื้อและสต๊อกยังเก็บ % จริงที่วัดได้</p>
       <label>ปัดเศษยอดเงินลงทีละ<select id="round">${[1, 5, 10, 50, 100].map(v => `<option ${num(P.round) === v ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
     </div>
     ${metalEntries(P.metals).map(([k, m]) => `<div class="card" data-metalcard="${k}"><div class="card-h"><h2>${esc(m.label)}</h2><button class="btn sm ghost" data-addtier="${k}">+ เพิ่มขั้น %</button></div>
@@ -2841,7 +2972,7 @@ function renderSettings() {
     function collect() {
       $$('[data-m]').forEach(inp => { const t = P.metals[inp.dataset.m].tiers[+inp.dataset.i]; if (t) t[inp.dataset.f] = num(inp.value); });
       $$('[data-kinds]').forEach(inp => { P.metals[inp.dataset.kinds].kinds = inp.value.split(',').map(s => s.trim()).filter(Boolean); });
-      P.assoc_mode = $('#assoc').checked; P.assoc_buy_per_baht = num($('#assocP').value); P.rule = $('#rule').value; P.round = num($('#round').value);
+      P.assoc_mode = $('#assoc').checked; P.assoc_buy_per_baht = num($('#assocP').value); P.rule = $('#rule').value; P.snap_tol = Math.min(5, Math.max(0, num($('#snapTol').value))); P.round = num($('#round').value);
     }
     function redraw() { const keep = S.settings; S.settings = st; renderSettings(); S.settings = keep; }
     $('#saveP').onclick = (ev) => {
