@@ -4,7 +4,7 @@
 'use strict';
 const CFG = window.DD_CONFIG || {};
 const DEMO = !CFG.SUPABASE_URL;
-const APP_VERSION = '1.18.0';
+const APP_VERSION = '1.18.1';
 
 // ---------------------------------------------------------------- utils
 const $ = (s, el = document) => el.querySelector(s);
@@ -272,13 +272,14 @@ function assocPriceModal() {
     <label>ใช้ราคาไหนเป็นราคาทอง 96.5%<select id="abase"><option value="orn_buy">รับซื้อทองรูปพรรณ (แนะนำ)</option><option value="bar_buy">รับซื้อทองคำแท่ง</option></select></label>
     <label>ราคาฐาน 96.5% (บาทละ) — แก้เองได้<input id="ap" inputmode="decimal" value="${esc(P.assoc_buy_per_baht || '')}"></label>
     <p id="apg" class="big"></p>
-    <label class="switch"><input type="checkbox" id="aprop"> ปรับราคาขั้น % อื่นของทองตามสัดส่วนด้วย</label>
+    <label class="switch" ${P.auto && P.auto.on ? 'hidden' : ''}><input type="checkbox" id="aprop"> ปรับราคาขั้น % อื่นของทองตามสัดส่วนด้วย</label>
     <div id="aprev" class="muted sm"></div>
     <div class="row end"><button class="btn ghost" id="apBack">ย้อนกลับ</button><button class="btn ghost" id="apRe">ดึงใหม่</button><button class="btn gold" id="apSave">ใช้ราคานี้</button></div>`, { sticky: true });
   $('#abase').value = base;
   const calcTiers = (p965) => (gold.tiers || []).map(t => ({ pct: t.pct, price: t.pct === 96.5 ? p965 : Math.floor(p965 * t.pct / 96.5 / 10) * 10 }));
   const draw = () => {
     const v = num($('#ap').value), p965 = Math.round(v / 15.244);
+    if (autoOn({ ...P, assoc_buy_per_baht: v })) { $('#apg').innerHTML = ''; $('#aprev').innerHTML = 'ราคาตามสูตรอัตโนมัติ: ' + (gold.tiers || []).map(t => `${t.pct}% = <b>${money(autoPrice({ ...P, assoc_buy_per_baht: v }, t.pct))}</b>`).join(' · '); return; }
     $('#apg').innerHTML = v ? `96.5% = <b>${money(p965)}</b> บาท/กรัม` : '';
     $('#aprev').innerHTML = v && $('#aprop').checked ? 'ราคาที่จะใช้: ' + calcTiers(p965).map(t => `${t.pct}% = ${money(t.price)}`).join(' · ') : (v ? 'ขั้น % อื่นใช้ราคาเดิม: ' + (gold.tiers || []).filter(t => t.pct !== 96.5).map(t => `${t.pct}% = ${money(t.price)}`).join(' · ') : '');
   };
@@ -307,6 +308,8 @@ function assocPriceModal() {
     if ($('#aprop').checked) gold.tiers = calcTiers(p965);
     if (!gold.tiers.some(t => t.pct === 96.5)) gold.tiers.push({ pct: 96.5, price: p965 });
     gold.tiers.forEach(t => { if (t.pct === 96.5) t.price = p965; });
+    applyAuto(P); const bad = badTiers(P);
+    if (bad.length) { $('#aprev').innerHTML = `<div class="banner warn" style="background:var(--bad-l);color:var(--bad)">⚠️ ${esc(bad.join(' · '))} — ติ๊ก "ปรับราคาขั้น % อื่น" หรือแก้ราคาในหน้าตั้งค่าก่อน</div>`; return toast('ราคาตั้งผิดขั้น ยังไม่บันทึก', 'err'); }
     busy(ev.target, true);
     if (await savePrices(P)) { closeModal(); go(S.screen); } else busy(ev.target, false);
   };
@@ -465,9 +468,24 @@ function reLoginModal() {
 function metals() { return (S.settings && S.settings.prices && S.settings.prices.metals) || {}; }
 // ฐานข้อมูลไม่รักษาลำดับ key จึงเรียงเอง: ทอง เงิน นาก แพลทินัม แล้วตามด้วยอื่นๆ
 const METAL_ORDER = ['gold', 'silver', 'nak', 'platinum'];
-function metalEntries(obj) { obj = obj || metals(); return Object.entries(obj).sort((a, b) => { const ia = METAL_ORDER.indexOf(a[0]), ib = METAL_ORDER.indexOf(b[0]); return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a[0].localeCompare(b[0]); }); }
-function tiersFor(metal) {
-  const P = S.settings.prices, m = metals()[metal]; if (!m) return [];
+// โลหะที่ลบแล้ว (off) ซ่อนจากหน้าจอ แต่ยังเก็บชื่อไว้ให้บิล/สต๊อกเก่า — all = true คือเอาที่ซ่อนด้วย
+function metalEntries(obj, all) { obj = obj || metals(); return Object.entries(obj).filter(x => all || !x[1].off).sort((a, b) => { const ia = METAL_ORDER.indexOf(a[0]), ib = METAL_ORDER.indexOf(b[0]); return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a[0].localeCompare(b[0]); }); }
+// ราคาทองอัตโนมัติ: คิดย้อนจากราคาที่ร้านขายต่อได้
+const autoOn = (P) => !!(P && P.auto && P.auto.on && num(P.auto.pay) > 0 && num(P.assoc_buy_per_baht) > 0);
+function autoPrice(P, pct) {
+  const pure = num(P.assoc_buy_per_baht) / 15.244 / 0.965, a = P.auto;
+  return Math.max(0, Math.floor((pure * num(pct) / 100 * num(a.pay) / 100 * (1 - num(a.profit) / 100) - num(a.melt)) / 10 + 1e-9) * 10);
+}
+const applyAuto = (P) => { if (autoOn(P) && P.metals.gold) P.metals.gold.tiers = (P.metals.gold.tiers || []).map(t => ({ ...t, price: autoPrice(P, t.pct) })); return P; };
+// หาขั้นที่ % ต่ำกว่าแต่ราคาแพงกว่า (ตั้งผิด = ร้านจ่ายเกิน)
+function badTiers(P) {
+  const out = [];
+  metalEntries(P.metals).forEach(([k, m]) => { const t = tiersFor(k, P).filter(x => x.price > 0); for (let i = 1; i < t.length; i++) if (t[i - 1].price > t[i].price) out.push(`${m.label} ${t[i - 1].pct}% (${money(t[i - 1].price)}) แพงกว่า ${t[i].pct}% (${money(t[i].price)})`); });
+  return out;
+}
+function tiersFor(metal, P) {
+  P = P || S.settings.prices; const m = (P.metals || {})[metal]; if (!m) return [];
+  if (metal === 'gold' && autoOn(P)) return (m.tiers || []).map(x => ({ pct: num(x.pct), price: autoPrice(P, x.pct) })).filter(x => x.pct > 0).sort((a, b) => a.pct - b.pct);
   let t = (m.tiers || []).map(x => ({ pct: num(x.pct), price: num(x.price) })).filter(x => x.pct > 0);
   if (metal === 'gold' && P.assoc_mode && num(P.assoc_buy_per_baht) > 0) {
     const p965 = Math.round(num(P.assoc_buy_per_baht) / 15.244);
@@ -518,6 +536,7 @@ function renderBuy() {
   shell('รับซื้อ', `
   ${!stale && isOwner() ? `<div class="banner info"><span>ราคาวันนี้ตั้งแล้ว${assocLine()}</span> <button class="btn sm ghost" id="setTodayPrice">เปลี่ยนราคา</button></div>` : ''}
   ${stale && isOwner() ? `<div class="banner warn">ราคายังไม่ได้อัปเดตวันนี้ <button class="btn sm" id="setTodayPrice">ตั้งราคาวันนี้</button></div>` : stale ? '<div class="banner warn">ราคายังไม่ได้อัปเดตวันนี้ — แจ้งเจ้าของ</div>' : ''}
+  ${badTiers(S.settings.prices).map(x => `<div class="banner warn" style="background:var(--bad-l);color:var(--bad)">⚠️ ราคาตั้งผิดขั้น: ${esc(x)} — ${isOwner() ? 'แก้ก่อนรับซื้อ <button class="btn sm" data-fixprice>ไปแก้ราคา</button>' : 'แจ้งเจ้าของก่อนรับซื้อ'}</div>`).join('')}
   ${jobHead(B)}
   <div class="stepper"><button data-step="1" class="${S.buyStep === 1 ? 'on' : ''} ${c ? 'done' : ''}">1 ผู้ขาย</button><button data-step="2" class="${S.buyStep === 2 ? 'on' : ''} ${B.items.length ? 'done' : ''}">2 รายการ</button><button data-step="3" class="${S.buyStep === 3 ? 'on' : ''}">3 ตีราคา</button></div>
   <div class="buy-grid" data-step="${S.buyStep}">
@@ -592,6 +611,7 @@ function cardExpired(exp) { const m = String(exp).match(/(\d{1,2})\/(\d{1,2})\/(
 function bindBuy() {
   const B = S.buy, e = B.entry;
   const stp = $('#setTodayPrice'); if (stp) stp.onclick = dailyPriceModal;
+  $$('[data-fixprice]').forEach(b => b.onclick = () => { setTab = 'prices'; go('settings'); });
   $$('.stepper [data-step]').forEach(b => b.onclick = () => { S.buyStep = +b.dataset.step; renderBuy(); });
   $$('[data-next]').forEach(b => b.onclick = () => { S.buyStep = +b.dataset.next; renderBuy(); });
   const rc = $('#readCard'); if (rc) rc.onclick = () => readCard();
@@ -658,15 +678,16 @@ async function helperGet(path, ms = 5000) {
   const ctrl = new AbortController(), t = setTimeout(() => ctrl.abort(), ms);
   try { return await fetch((CFG.HELPER_URL || 'http://127.0.0.1:8765') + path, { signal: ctrl.signal, cache: 'no-store' }).then(x => x.json()); } finally { clearTimeout(t); }
 }
-const EL_TH = { Au: 'ทอง', Ag: 'เงิน', Pt: 'แพลทินัม', W: 'ทังสเตน', Ir: 'อิริเดียม', Ru: 'รูทีเนียม', Os: 'ออสเมียม' };
+const EL_TH = { Au: 'ทอง', Ag: 'เงิน', Pt: 'แพลทินัม', Pd: 'แพลเลเดียม', Rh: 'โรเดียม', Cu: 'ทองแดง', Ir: 'อิริเดียม', Ru: 'รูทีเนียม', Os: 'ออสเมียม', Re: 'รีเนียม', W: 'ทังสเตน', Ni: 'นิกเกิล', Sn: 'ดีบุก', Zn: 'สังกะสี', Pb: 'ตะกั่ว', Co: 'โคบอลต์', Ti: 'ไทเทเนียม', Fe: 'เหล็ก', In: 'อินเดียม', Mo: 'โมลิบดีนัม', Bi: 'บิสมัท', Sb: 'พลวง', Ga: 'แกลเลียม', Mn: 'แมงกานีส', Cd: 'แคดเมียม', Hg: 'ปรอท' };
 const XR_MAX_AGE = 15 * 60e3;   // ผลเก่ากว่านี้ไม่ให้ใช้ ต้องวัดใหม่
-const xrMain = (metal) => ({ silver: 'Ag', platinum: 'Pt' }[metal] || 'Au');
+const metalEl = (k, m) => m && m.el != null ? m.el : ({ gold: 'Au', nak: 'Au', silver: 'Ag', platinum: 'Pt' }[k] || '');   // '' = ไม่ใช้ X-ray
+const xrMain = (k) => metalEl(k, metals()[k]);
 const xrUsed = () => load('dd_xr_used', []);
 const xrMarkUsed = (id) => store('dd_xr_used', [...xrUsed().filter(x => x !== id), id].slice(-30));
-function xrWarn(els) {
+function xrWarn(els, key) {
   const w = [];
-  if (num(els.W) >= 0.5) w.push(`พบทังสเตน (W) ${num(els.W).toFixed(2)}% — อาจยัดไส้ ควรตรวจซ้ำหรือหลอมก่อนตีราคา`);
-  const pgm = ['Ir', 'Ru', 'Os'].filter(k => num(els[k]) >= 1);
+  if (key !== 'W' && num(els.W) >= 0.5) w.push(`พบทังสเตน (W) ${num(els.W).toFixed(2)}% — อาจยัดไส้ ควรตรวจซ้ำหรือหลอมก่อนตีราคา`);
+  const pgm = key !== 'Au' ? [] : ['Ir', 'Ru', 'Os'].filter(k => num(els[k]) >= 1);
   if (pgm.length) w.push(`พบ${pgm.map(k => `${EL_TH[k]} (${k}) ${num(els[k]).toFixed(2)}%`).join(', ')} — โลหะหนักผสม อาจไม่ละลายรวมกับทอง ควรตรวจซ้ำ`);
   return w;
 }
@@ -690,16 +711,16 @@ function xrDraw(m, force) {
   const r = S.xr; if (!r) return;
   if (!r.ok) { const h = `<div class="xr off">⚡ X-ray: ${esc(XR_ERR[r.error] || r.error || '')}</div>`; if (m.last !== h) m.el.innerHTML = m.last = h; return; }
   const d = r.data, age = num(d.age_s) * 1000 + (Date.now() - S.xrGot), key = xrMain(m.metal()), v = num(d.els[key]);
-  const warn = xrWarn(d.els), used = xrUsed().includes(d.id), old = age > XR_MAX_AGE;
+  const warn = xrWarn(d.els, key), used = xrUsed().includes(d.id), old = age > XR_MAX_AGE;
   const els = Object.entries(d.els).filter(x => num(x[1]) > 0).sort((a, b) => b[1] - a[1]);
   const head = `<div class="xr-h"><span>⚡ ผลจากเครื่อง X-ray</span><span class="muted sm">วัดเมื่อ ${esc(thTime(d.at))} · <span data-xrage>${xrAgo(age)}</span></span></div>`;
   let h;
   if (old) h = `<div class="xr off">⚡ X-ray: ผลล่าสุดวัดเมื่อ ${esc(thDateTime(d.at))} (เก่าเกิน 15 นาที) — วัดชิ้นนี้ใหม่ ผลจะขึ้นเอง</div>`;
   else {
-    h = `<div class="xr ${warn.length || !v ? 'bad' : ''} ${used ? 'used' : ''}">${head}
-      <div class="xr-au">${v.toFixed(2)}% <small>${EL_TH[key]} (${key})</small></div>
-      <div class="xr-el">${els.map(([k, x]) => `<span class="${(k === 'W' && x >= .5) || (['Ir', 'Ru', 'Os'].includes(k) && x >= 1) ? 'w' : ''}">${esc(k)} ${num(x).toFixed(2)}</span>`).join('')}</div>
-      ${!v ? `<div class="xr-w">⚠️ ไม่พบ${EL_TH[key]}ในชิ้นนี้</div>` : ''}${warn.map(x => `<div class="xr-w">⚠️ ${esc(x)}</div>`).join('')}
+    h = `<div class="xr ${warn.length || (key && !v) ? 'bad' : ''} ${used ? 'used' : ''}">${head}
+      ${key ? `<div class="xr-au">${v.toFixed(2)}% <small>${EL_TH[key] || key} (${key})</small></div>` : '<p class="muted sm">โลหะนี้ไม่ได้ผูกกับ X-ray — ใส่ % เอง</p>'}
+      <div class="xr-el">${els.map(([k, x]) => `<span class="${(k === 'W' && x >= .5) || (key === 'Au' && ['Ir', 'Ru', 'Os'].includes(k) && x >= 1) ? 'w' : ''}">${esc(k)} ${num(x).toFixed(2)}</span>`).join('')}</div>
+      ${key && !v ? `<div class="xr-w">⚠️ ไม่พบ${EL_TH[key] || key}ในชิ้นนี้</div>` : ''}${warn.map(x => `<div class="xr-w">⚠️ ${esc(x)}</div>`).join('')}
       ${used ? '<p class="muted sm">✓ ผลนี้ใช้ไปแล้ว — ถ้าเป็นชิ้นใหม่ให้วัดก่อน</p>' : ''}
       <div class="row"><button class="btn ${used || warn.length ? 'ghost' : 'gold'} grow" data-xruse ${v ? '' : 'disabled'}>${used ? 'ใช้ผลเดิมซ้ำ' : warn.length ? m.label + ' (มีคำเตือน)' : '✓ ' + m.label}</button><button class="btn ghost" data-xrre>↻ ดึงใหม่</button></div></div>`;
   }
@@ -2011,15 +2032,15 @@ async function renderStock() {
   const valid = new Set(items.map(i => i.id)); stockSel.forEach(id => { if (!valid.has(id)) stockSel.delete(id); });
   const meltItems = items.filter(i => i.destination !== 'whole'), wholeItems = items.filter(i => i.destination === 'whole');
   const sum = (arr) => ({ n: arr.length, w: arr.reduce((t, i) => t + num(i.weight), 0), f: arr.reduce((t, i) => t + fine(i.weight, i.pct), 0), c: arr.reduce((t, i) => t + num(i.amount), 0) });
-  const metalTotals = metalEntries(M).map(([k, m]) => ({ k, label: m.label, s: sum(meltItems.filter(i => i.metal === k)) })).filter(x => x.s.n);
-  const readyByMetal = metalEntries(M).map(([k, m]) => ({ label: m.label, n: melts.filter(x => x.metal === k && x.status === 'ready').length, w: melts.filter(x => x.metal === k && x.status === 'ready').reduce((t, x) => t + num(x.out_fine), 0) })).filter(x => x.n);
+  const metalTotals = metalEntries(M, true).map(([k, m]) => ({ k, label: m.label, s: sum(meltItems.filter(i => i.metal === k)) })).filter(x => x.s.n);
+  const readyByMetal = metalEntries(M, true).map(([k, m]) => ({ label: m.label, n: melts.filter(x => x.metal === k && x.status === 'ready').length, w: melts.filter(x => x.metal === k && x.status === 'ready').reduce((t, x) => t + num(x.out_fine), 0) })).filter(x => x.n);
   const tabs = [['melt', `รอหลอม (${meltItems.length})`], ['ingots', `ก้อนหลอมแล้ว (${stockTab === 'history' ? '…' : melts.length})`], ['whole', `ขายทั้งชิ้น (${wholeItems.length})`], ['history', 'ประวัติหลอม']];
   let body = `<div class="seg">${tabs.map(t => `<button data-stab="${t[0]}" class="${stockTab === t[0] ? 'on' : ''}">${t[1]}</button>`).join('')}</div>`;
   if (stockTab === 'melt') {
     const list = meltItems.filter(i => i.metal === stockMetal);
     const sel = sum(list.filter(i => stockSel.has(i.id)));
     body += `<div class="kpis">${metalTotals.map(x => `<div class="kpi"><span>${esc(x.label)} รอหลอม</span><b>${gram(x.s.w)} ก.</b><small>เนื้อ ${gram(x.s.f)} ก. · ทุน ${money(x.s.c)}</small></div>`).join('') || '<div class="kpi"><span>รอหลอม</span><b>0 ก.</b><small>&nbsp;</small></div>'}</div>
-      <div class="card"><div class="seg metal">${metalEntries(M).map(([k, m]) => `<button data-smetal="${k}" class="${stockMetal === k ? 'on' : ''}">${esc(m.label)}</button>`).join('')}</div>
+      <div class="card"><div class="seg metal">${metalEntries(M, true).filter(([k, m]) => !m.off || meltItems.some(i => i.metal === k)).map(([k, m]) => `<button data-smetal="${k}" class="${stockMetal === k ? 'on' : ''}">${esc(m.label)}</button>`).join('')}</div>
       <div class="row"><button class="btn ghost sm" id="selAll">เลือกทั้งหมด</button><button class="btn ghost sm" id="selNone">ล้างที่เลือก</button><span class="muted sm grow" style="text-align:right">${list.length} รายการ</span></div>
       <div class="list">${list.map(i => `<label class="stock-row ${stockSel.has(i.id) ? 'on' : ''}"><input type="checkbox" data-sid="${i.id}" ${stockSel.has(i.id) ? 'checked' : ''}>
         <div class="grow"><b>${esc(i.pct)}%</b> · ${esc(i.item_kind || '')} <span class="muted sm">· ${esc(i.bill_no)} · ${thDateTime(i.created_at)}</span><br><span class="sm muted">${esc(i.customer_name || '')}</span></div>
@@ -2414,7 +2435,7 @@ function reportModal(r) {
 }
 function settleModal(r) {
   const rp = r.report, goldG = num(rp.gold_g), silverG = num(rp.silver_g);
-  const goldPriceDefault = (() => { const t = tiersFor('gold').find(x => x.pct === 96.5); return t ? Math.round(t.price / 0.965) : ''; })();
+  const goldPriceDefault = (() => { const P = S.settings.prices; if (autoOn(P)) return Math.round(num(P.assoc_buy_per_baht) / 15.244 / 0.965); const t = tiersFor('gold').find(x => x.pct === 96.5); return t ? Math.round(t.price / 0.965) : ''; })();
   modal(`<h2>สรุปขาย ล็อต ${esc(r.lot_no)}</h2>
     <p class="muted sm">🏭 ${esc(r.refinery_name)} · ทอง ${gram(goldG)} ก. (${esc(rp.gold_pct)}%) · เงิน ${gram(silverG)} ก. (${esc(rp.silver_pct)}%)</p>
     <div class="card"><h3>ทอง</h3><div class="grid2"><label>ราคาต่อกรัมเนื้อทอง (บาท)<input id="stGP" inputmode="decimal" value="${esc(goldPriceDefault)}"></label><label>ยอดขายทอง (บาท) *<input id="stGA" inputmode="decimal"></label></div></div>
@@ -2893,11 +2914,20 @@ function renderSettings() {
       <p class="muted sm">เช่น ตั้ง 0.2 → วัดได้ 96.43% คิดราคาขั้น 96.5% · ในใบรับซื้อและสต๊อกยังเก็บ % จริงที่วัดได้</p>
       <label>ปัดเศษยอดเงินลงทีละ<select id="round">${[1, 5, 10, 50, 100].map(v => `<option ${num(P.round) === v ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
     </div>
-    ${metalEntries(P.metals).map(([k, m]) => `<div class="card" data-metalcard="${k}"><div class="card-h"><h2>${esc(m.label)}</h2><button class="btn sm ghost" data-addtier="${k}">+ เพิ่มขั้น %</button></div>
+    <div class="card"><div class="card-h"><h2>สูตรราคาทองอัตโนมัติ</h2></div>
+      <label class="switch"><input type="checkbox" id="autoOn" ${P.auto && P.auto.on ? 'checked' : ''}> คิดราคาทองทุกขั้นให้เอง จากราคาสมาคมของวัน</label>
+      <div class="grid3"><label>ผู้ซื้อต่อจ่ายกี่ %<input id="auPay" inputmode="decimal" placeholder="เช่น 99" value="${esc(P.auto ? P.auto.pay : '')}"></label>
+        <label>กำไรร้าน (%)<input id="auProfit" inputmode="decimal" placeholder="เช่น 2" value="${esc(P.auto ? P.auto.profit : '')}"></label>
+        <label>ค่าหลอม (บาท/กรัม)<input id="auMelt" inputmode="decimal" placeholder="เช่น 5" value="${esc(P.auto ? P.auto.melt : '')}"></label></div>
+      <p class="muted sm" id="auPrev"></p></div>
+    ${metalEntries(P.metals).map(([k, m]) => { const au = k === 'gold' && P.auto && P.auto.on, el = metalEl(k, m); return `<div class="card" data-metalcard="${k}"><div class="card-h"><h2>${esc(m.label)} <span class="pill">${el ? 'X-ray: ' + esc(el) : 'ไม่ใช้ X-ray'}</span></h2><span><button class="btn sm ghost" data-addtier="${k}">+ เพิ่มขั้น %</button>${k === 'gold' ? '' : ` <button class="btn sm ghost danger-t" data-rmmetal="${k}">ลบ${esc(m.label)}</button>`}</span></div>
       <table class="tbl"><thead><tr><th>%</th><th>บาท/กรัม</th><th></th></tr></thead><tbody>
-      ${(m.tiers || []).map((t, i) => `<tr><td><input data-m="${k}" data-i="${i}" data-f="pct" inputmode="decimal" value="${t.pct}"></td><td><input data-m="${k}" data-i="${i}" data-f="price" inputmode="decimal" value="${t.price}"></td><td><button class="x" data-rm="${k}:${i}">✕</button></td></tr>`).join('') || '<tr><td colspan="3" class="muted">ยังไม่มีราคา — ระบบให้พนักงานใส่ราคาเอง</td></tr>'}
+      ${(m.tiers || []).map((t, i) => `<tr><td><input data-m="${k}" data-i="${i}" data-f="pct" inputmode="decimal" value="${t.pct}"></td><td><input data-m="${k}" data-i="${i}" data-f="price" inputmode="decimal" value="${au ? autoPrice(P, t.pct) || '' : t.price}" ${au ? 'readonly class="auto" title="คิดจากสูตรอัตโนมัติ"' : ''}></td><td><button class="x" data-rm="${k}:${i}">✕</button></td></tr>`).join('') || '<tr><td colspan="3" class="muted">ยังไม่มีราคา — ระบบให้พนักงานใส่ราคาเอง</td></tr>'}
       </tbody></table>
-      <label>ประเภทสินค้า (คั่นด้วย ,)<input data-kinds="${k}" value="${esc((m.kinds || []).join(', '))}"></label></div>`).join('')}
+      <label>ประเภทสินค้า (คั่นด้วย ,)<input data-kinds="${k}" value="${esc((m.kinds || []).join(', '))}"></label></div>`; }).join('')}
+    <div class="card"><div class="card-h"><h2>เพิ่มโลหะ / ธาตุอื่น</h2><button class="btn sm" id="addMetal">+ เพิ่มโลหะ</button></div>
+      ${Object.entries(P.metals).some(x => x[1].off) ? `<p class="muted sm">ที่ลบไว้ — บิลและสต๊อกเก่ายังแสดงชื่อปกติ</p><div class="chips">${metalEntries(P.metals, true).filter(x => x[1].off).map(([k, m]) => `<button data-backmetal="${k}">↺ กู้คืน ${esc(m.label)}</button>`).join('')}</div>` : '<p class="muted sm">เช่น แพลเลเดียม โรเดียม ทองแดง — ตั้งราคาแต่ละ % เองได้ และดึง % จาก X-ray ได้</p>'}</div>
+    <div id="badP"></div>
     <button class="btn gold block xl" id="saveP">บันทึกราคาวันนี้</button>`;
   } else if (setTab === 'shop') {
     body = `<div class="card">
@@ -2965,19 +2995,53 @@ function renderSettings() {
     catch (e) { toast(errText(e), 'err'); busy(btn, false); }
   };
   if (setTab === 'prices') {
-    const calc = () => { const v = num($('#assocP').value); $('#assocCalc').textContent = v ? `= ${money(Math.round(v / 15.244))} บาท/กรัม สำหรับ 96.5%` : ''; };
+    const calc = () => { const v = num($('#assocP').value); $('#assocCalc').textContent = v ? `= ${money(Math.round(v / 15.244))} บาท/กรัม สำหรับ 96.5%${$('#autoOn') && $('#autoOn').checked ? ' (ราคาอ้างอิง — ราคารับซื้อจริงดูในสูตรด้านล่าง)' : ''}` : ''; };
     $('#assocP').oninput = calc; calc();
     $$('[data-addtier]').forEach(b => b.onclick = () => { collect(); P.metals[b.dataset.addtier].tiers.push({ pct: 0, price: 0 }); S._draft = st; redraw(); });
     $$('[data-rm]').forEach(b => b.onclick = () => { collect(); const [k, i] = b.dataset.rm.split(':'); P.metals[k].tiers.splice(+i, 1); S._draft = st; redraw(); });
     function collect() {
       $$('[data-m]').forEach(inp => { const t = P.metals[inp.dataset.m].tiers[+inp.dataset.i]; if (t) t[inp.dataset.f] = num(inp.value); });
       $$('[data-kinds]').forEach(inp => { P.metals[inp.dataset.kinds].kinds = inp.value.split(',').map(s => s.trim()).filter(Boolean); });
-      P.assoc_mode = $('#assoc').checked; P.assoc_buy_per_baht = num($('#assocP').value); P.rule = $('#rule').value; P.snap_tol = Math.min(5, Math.max(0, num($('#snapTol').value))); P.round = num($('#round').value);
+      P.auto = readAuto(); P.assoc_mode = $('#assoc').checked; P.assoc_buy_per_baht = num($('#assocP').value); P.rule = $('#rule').value; P.snap_tol = Math.min(5, Math.max(0, num($('#snapTol').value))); P.round = num($('#round').value);
     }
+    const auPrev = () => { const D = deepCopy(P); D.auto = readAuto(); D.assoc_buy_per_baht = num($('#assocP').value);
+      $('#auPrev').innerHTML = !D.auto.on ? 'ปิดอยู่ — ใช้ราคาที่ใส่เองในตารางด้านล่าง' : !num(D.assoc_buy_per_baht) ? 'ใส่ราคาสมาคมด้านบนก่อน' : !num(D.auto.pay) ? 'ใส่ % ที่ผู้ซื้อต่อ (โรงหลอม/ร้านทอง) จ่ายคุณ' :
+        'ราคารับซื้อ: ' + D.metals.gold.tiers.filter(t => num(t.pct) > 0).map(t => `${t.pct}% = <b>${money(autoPrice(D, t.pct))}</b>`).join(' · ');
+      if (autoOn(D)) $$('[data-m="gold"][data-f="price"]').forEach(x => { x.value = autoPrice(D, $(`[data-m="gold"][data-i="${x.dataset.i}"][data-f="pct"]`).value); }); };
+    ['#auPay', '#auProfit', '#auMelt'].forEach(q => { $(q).oninput = auPrev; });
+    $('#assocP').oninput = () => { calc(); auPrev(); }; auPrev();
+    $('#autoOn').onchange = () => { collect(); redraw(); };
+    $$('[data-rmmetal]').forEach(b => b.onclick = () => { collect(); P.metals[b.dataset.rmmetal].off = true; redraw(); toast('ซ่อนแล้ว — กดบันทึกราคาเพื่อยืนยัน', 'warn'); });
+    $$('[data-backmetal]').forEach(b => b.onclick = () => { collect(); delete P.metals[b.dataset.backmetal].off; redraw(); });
+    $('#addMetal').onclick = () => {
+      const has = new Set(Object.entries(P.metals).filter(x => !x[1].off).map(([k, m]) => metalEl(k, m)));
+      const opt = (l) => l.filter(x => !has.has(x)).map(x => `<option value="${x}">${EL_TH[x]} (${x})</option>`).join('');
+      modal(`<h2>เพิ่มโลหะ</h2><label>ธาตุ (ใช้ดึง % จาก X-ray)<select id="nmEl">${opt(Object.keys(EL_TH))}<option value="">อื่นๆ — ไม่ใช้ X-ray</option></select></label>
+        <label>ชื่อที่แสดง<input id="nmLabel" maxlength="20"></label><label>ประเภทสินค้า (คั่นด้วย ,)<input id="nmKinds" value="เครื่องประดับ, เศษ"></label>
+        <div class="row end"><button class="btn ghost" onclick="closeModal()">ยกเลิก</button><button class="btn gold" id="nmAdd">เพิ่ม</button></div>`);
+      const sync = () => { $('#nmLabel').value = EL_TH[$('#nmEl').value] || ''; }; $('#nmEl').onchange = sync; sync();
+      $('#nmAdd').onclick = () => {
+        const el = $('#nmEl').value, label = $('#nmLabel').value.trim(); if (!label) return toast('ใส่ชื่อโลหะ', 'err');
+        if (Object.values(P.metals).some(m => !m.off && m.label === label)) return toast('มีชื่อนี้อยู่แล้ว', 'err');
+        collect(); const old = el && Object.entries(P.metals).find(([k, m]) => m.off && metalEl(k, m) === el), kinds = $('#nmKinds').value.split(',').map(x => x.trim()).filter(Boolean);
+        if (old) { delete old[1].off; old[1].label = label; }
+        else P.metals[el ? 'el_' + el.toLowerCase() : 'x_' + Date.now().toString(36)] = { label, el, tiers: [{ pct: 99.9, price: 0 }], kinds: kinds.length ? kinds : ['เศษ'] };
+        closeModal(); redraw(); toast(`เพิ่ม${label}แล้ว — ใส่ราคา แล้วกดบันทึก`);
+      };
+    };
+    function readAuto() { return { on: $('#autoOn').checked, pay: $('#auPay').value.trim(), profit: $('#auProfit').value.trim(), melt: $('#auMelt').value.trim() }; }
     function redraw() { const keep = S.settings; S.settings = st; renderSettings(); S.settings = keep; }
     $('#saveP').onclick = (ev) => {
       collect();
-      for (const m of Object.values(P.metals)) { m.tiers = m.tiers.filter(t => t.pct > 0 && t.pct <= 100 && t.price > 0).sort((a, b) => a.pct - b.pct); }
+      for (const m of Object.values(P.metals)) { m.tiers = (m.tiers || []).filter(t => t.pct > 0 && t.pct <= 100 && (t.price > 0 || (m === P.metals.gold && P.auto.on))).sort((a, b) => a.pct - b.pct); }
+      if (P.auto.on) {
+        if (!autoOn(P)) return toast('สูตรอัตโนมัติต้องใส่ราคาสมาคม และ % ที่ผู้ซื้อต่อจ่าย', 'err');
+        if (num(P.auto.pay) > 100 || num(P.auto.profit) < 0 || num(P.auto.profit) >= 50 || num(P.auto.melt) < 0) return toast('ตัวเลขในสูตรไม่ถูกต้อง', 'err');
+        applyAuto(P);
+      }
+      const bad = badTiers(P);
+      $('#badP').innerHTML = bad.map(x => `<div class="banner warn" style="background:var(--bad-l);color:var(--bad)">⚠️ ${esc(x)}</div>`).join('');
+      if (bad.length) return toast('ขั้น % ต่ำต้องไม่แพงกว่าขั้น % สูง — ยังไม่บันทึก', 'err');
       P.date = bkkDate(); save('prices', P, ev.target);
     };
   } else if (setTab === 'shop') {

@@ -398,3 +398,9 @@ table.cmp.big{font-size:18px}table.cmp.big tr.tot td{font-size:22px}
 .hw-row{display:flex;gap:10px;align-items:baseline;padding:7px 0;border-bottom:1px solid var(--line);flex-wrap:wrap}
 .r-sigimg.fp img{max-height:28mm;margin-bottom:2px}
 @media(max-width:520px){.fp-g{flex-direction:column}.sp-bar{flex-wrap:wrap}}
+
+/* v1.18.1 */
+input.auto{background:#F3EFE6;color:var(--gold-d);font-weight:700}
+[data-metalcard] .card-h{flex-wrap:wrap}
+.seg.metal{flex-wrap:wrap}.seg.metal button{min-width:84px}
+label.switch[hidden]{display:none}
