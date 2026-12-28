@@ -4,7 +4,7 @@
 'use strict';
 const CFG = window.DD_CONFIG || {};
 const DEMO = !CFG.SUPABASE_URL;
-const APP_VERSION = '1.18.2';
+const APP_VERSION = '1.18.3';
 
 // ---------------------------------------------------------------- utils
 const $ = (s, el = document) => el.querySelector(s);
@@ -1172,6 +1172,16 @@ function drawSigBox() {
   if ($('#sigAgain')) $('#sigAgain').onclick = go_;
   if ($('#sigDel')) $('#sigDel').onclick = () => { B.signature = null; B.signed_at = null; drawSigBox(); };
 }
+// ----- ปากกาแผ่นเซ็นชื่อ: เซ็นได้อย่างเดียว กดปุ่มไม่ได้ (ต้องเปิด Windows Ink ในโปรแกรมปากกา เบราว์เซอร์จึงแยกปากกากับเมาส์ออก)
+const isMobile = /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent);
+const penOnly = () => load('dd_pen_only', !isMobile);
+const onPaper = (t) => !!(t && t.closest && t.closest('#spc,#penTest'));
+document.addEventListener('pointermove', (e) => { document.documentElement.classList.toggle('pen', e.pointerType === 'pen' && penOnly()); }, true);
+document.addEventListener('pointerover', (e) => { if (e.pointerType === 'pen' && penOnly()) document.documentElement.classList.add('pen'); }, true);
+['pointerdown', 'pointerup', 'click', 'auxclick', 'contextmenu'].forEach(n => document.addEventListener(n, (e) => {
+  if (e.pointerType !== 'pen' || !penOnly() || onPaper(e.target)) return;
+  document.documentElement.classList.add('pen'); e.preventDefault(); e.stopImmediatePropagation();
+}, true));
 // หน้ากระดาษขาวเต็มจอ ให้ลูกค้าเซ็นตรงไหนก็ได้ → ตัดเฉพาะส่วนที่มีลายเซ็น
 function signaturePad(onDone, T) {
   const B = T ? T.obj : S.buy, c = B.customer || {}, M = metals();
@@ -1208,7 +1218,9 @@ function signaturePad(onDone, T) {
       const p2 = { x: p1.x + (raw.x - p1.x) * (1 - SMOOTH), y: p1.y + (raw.y - p1.y) * (1 - SMOOTH), w: p1.w * .7 + raw.w * .3 };
       const d = Math.hypot(p2.x - p1.x, p2.y - p1.y); if (d < 1.2) return; len += d; cur.push(p2); if (cur.length > 2) seg(ctx, cur, cur.length - 1); }); lastRaw = pt(e); };
   cv.onpointerup = cv.onpointercancel = () => { if (cur) { if (lastRaw) { const p1 = cur[cur.length - 1]; if (Math.hypot(lastRaw.x - p1.x, lastRaw.y - p1.y) > 1) { cur.push(lastRaw); seg(ctx, cur, cur.length - 1); } } tail(ctx, cur); } cur = null; lastRaw = null; };
-  const close = () => { window.removeEventListener('resize', size); w.remove(); };
+  let full = false;
+  if (penOnly() && !document.fullscreenElement && document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().then(() => { if (w.isConnected) full = true; else document.exitFullscreen().catch(() => { }); }).catch(() => { });
+  const close = () => { window.removeEventListener('resize', size); w.remove(); if (full && document.fullscreenElement) document.exitFullscreen().catch(() => { }); };
   window.addEventListener('resize', size); size();
   $('#spClear').onclick = () => { strokes = []; len = 0; redraw(); w.querySelector('.sp-hint').style.opacity = 1; };
   $('#spCancel').onclick = () => { close(); if (onDone && S.buy && S.buy.reviewed) reviewOverlay(S.buy); };
@@ -2811,12 +2823,17 @@ function renderMore() {
     <div class="card"><h2>อุปกรณ์คอมร้าน</h2><p class="muted sm">X-ray · สแกนนิ้ว · อ่านบัตร — ใช้ได้เฉพาะคอมที่เปิดโปรแกรม DD Helper</p>
     <div id="hwSt">${helperOn() ? '<p class="muted sm">เครื่องนี้เชื่อมไว้แล้ว</p>' : ''}</div>
     <div class="row"><button class="btn" id="hwTest">${helperOn() ? 'เช็กอุปกรณ์' : 'เชื่อมอุปกรณ์'}</button>${helperOn() ? '<button class="btn ghost" id="hwOff">เลิกเชื่อมเครื่องนี้</button>' : ''}</div></div>
+    <div class="card"><h2>แผ่นเซ็นชื่อ</h2>
+    <label class="chk-row"><input type="checkbox" id="penOn" ${penOnly() ? 'checked' : ''}> <span>ปากกาใช้<b>เซ็นอย่างเดียว</b> กดปุ่มในแอปไม่ได้ (ใช้เมาส์กด)</span></label>
+    <div id="penTest">แตะปากกาตรงนี้เพื่อทดสอบ</div></div>
     <div class="card"><h2>เครื่องพิมพ์ใบเสร็จ</h2>
     <label>ขนาดใบรับซื้อของเครื่องนี้<select id="paperSel"><option value="a4" ${paperA4() ? 'selected' : ''}>A4 เต็มแผ่น (เครื่องพิมพ์ทั่วไป เช่น Canon)</option><option value="58" ${paperA4() ? '' : 'selected'}>ใบเล็ก 58 มม.</option></select></label>
     <p class="muted sm">พิมพ์ผ่านบลูทูธจะเป็นใบเล็กเสมอ · ใบตีราคา ใบคืนก้อนทอง และตั๋วจำนำ ยังเป็นใบเล็ก</p>
     <label class="chk-row"><input type="checkbox" id="btOn" ${btOn() ? 'checked' : ''}> <span>พิมพ์ผ่าน<b>บลูทูธ</b> (เครื่อง Y58) — ไม่ต้องลงไดรเวอร์</span></label>
     <p class="muted sm" id="btSt">${navigator.bluetooth ? (BT.ch ? 'เชื่อมอยู่: ' + esc(load('dd_bt_name', '')) : (load('dd_bt_name', '') ? 'เครื่องที่ใช้ล่าสุด: ' + esc(load('dd_bt_name', '')) + ' (ยังไม่ได้เชื่อมรอบนี้)' : 'ยังไม่ได้เชื่อมเครื่องพิมพ์')) : 'เบราว์เซอร์นี้ไม่รองรับบลูทูธ — ใช้ Google Chrome'}</p>
     <div class="row"><button class="btn ghost" id="btPair">เชื่อมเครื่องพิมพ์บลูทูธ</button></div></div>`);
+  $('#penOn').onchange = (e) => { store('dd_pen_only', e.target.checked); toast(e.target.checked ? 'ปากกาใช้เซ็นอย่างเดียว' : 'ปากกาใช้กดปุ่มได้'); };
+  $('#penTest').onpointerdown = (e) => { const p = e.pointerType === 'pen'; e.currentTarget.className = p ? 'ok' : 'no'; e.currentTarget.textContent = p ? '✓ แอปรู้ว่าเป็นปากกา — ล็อกให้เซ็นอย่างเดียวได้' : 'แอปเห็นเป็นเมาส์ — ถ้าเมื่อกี้แตะด้วยปากกา ให้เปิด Windows Ink ในโปรแกรม VEIKK'; };
   $('#paperSel').onchange = (e) => { store('dd_paper', e.target.value); toast(e.target.value === 'a4' ? 'ใบรับซื้อเครื่องนี้: A4' : 'ใบรับซื้อเครื่องนี้: 58 มม.'); };
   $('#btOn').onchange = (e) => { store('dd_bt_print', e.target.checked); toast(e.target.checked ? 'ใช้การพิมพ์ผ่านบลูทูธ' : 'ใช้หน้าต่างพิมพ์ของ Chrome'); };
   $('#btPair').onclick = async () => { if (!navigator.bluetooth) return toast('ใช้ Google Chrome เพื่อเชื่อมบลูทูธ', 'err'); try { await btPick(); renderMore(); } catch (e) { if (e.name !== 'NotFoundError') toast('เชื่อมไม่สำเร็จ: ' + e.message, 'err'); } };

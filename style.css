@@ -425,3 +425,7 @@ label.switch[hidden]{display:none}
 .a4{-webkit-box-decoration-break:clone;box-decoration-break:clone}
 .a4 .sum{font-size:11pt;border:0;padding:0} .a4 .sum p,.a4 .sum p b{font-size:11pt}
 @media print{html{background:#fff}}
+
+/* v1.18.3 ปากกาเซ็นอย่างเดียว */
+html.pen body *{pointer-events:none!important} html.pen #spc,html.pen #penTest{pointer-events:auto!important}
+#penTest{border:2px dashed var(--line);border-radius:12px;padding:16px;text-align:center;margin-top:10px;font-size:14px;color:var(--muted);touch-action:none;user-select:none} #penTest.ok{border-color:var(--ok);color:var(--ok);font-weight:700} #penTest.no{border-color:var(--warn);color:var(--warn);font-weight:600}
