@@ -4,7 +4,7 @@
 'use strict';
 const CFG = window.DD_CONFIG || {};
 const DEMO = !CFG.SUPABASE_URL;
-const APP_VERSION = '1.18.5';
+const APP_VERSION = '1.19.0';
 
 // ---------------------------------------------------------------- utils
 const $ = (s, el = document) => el.querySelector(s);
@@ -37,6 +37,7 @@ async function sha(text) {
 }
 
 const ERR = {
+  BAD_SIGNATURE: 'รูปลายเซ็นใช้ไม่ได้ ลองเซ็นใหม่หรือเลือกรูปอื่น',
   PIN_WRONG: 'PIN ไม่ถูกต้อง', DEVICE_INVALID: 'เครื่องนี้ยังไม่ได้ลงทะเบียน หรือถูกยกเลิกแล้ว', SESSION_INVALID: 'หมดเวลาเข้าระบบ กรุณาเข้าระบบใหม่',
   OWNER_ONLY: 'เฉพาะเจ้าของเท่านั้น', NAME_REQUIRED: 'กรอกทั้งชื่อจริงและนามสกุล', PIN_WEAK: 'PIN ง่ายเกินไป เลือกตัวเลขอื่น', PIN_FORMAT: 'PIN ต้องเป็นตัวเลข 4 หลัก (เจ้าของ 6 หลัก)', PIN_FORMAT_6: 'PIN เจ้าของต้องเป็นตัวเลข 6 หลัก',
   ALREADY_SETUP: 'ร้านนี้ตั้งค่าเจ้าของไปแล้ว', CUSTOMER_REQUIRED: 'ต้องมีเลขบัตรประชาชนผู้ขาย', WRONG_BRANCH: 'พนักงานไม่ได้อยู่สาขานี้', CANNOT_SELF: 'ปิดบัญชีตัวเองไม่ได้',
@@ -218,6 +219,7 @@ function go(screen) {
   window.scrollTo(0, 0);
   ({ buy: renderBuy, bills: renderBills, customers: renderCustomers, more: renderMore, settings: renderSettings, staff: renderStaff, audit: renderAudit, pin: renderPin, requests: renderRequests, stock: renderStock, sell: renderSell, pawn: renderPawn }[screen] || renderBuy)();
   if (screen !== 'pin' && needName()) { setTimeout(nameModal, 100); return; }
+  if (screen !== 'pin' && needSig()) { setTimeout(sigGate, 100); return; }
   // เจ้าของเข้าระบบวันแรกของวัน และยังไม่ได้ตั้งราคาวันนี้ → ถามว่าจะใช้ราคาแบบไหน
   if (isOwner() && S.session.token && screen !== 'pin' && S.settings && S.settings.prices && S.settings.prices.date !== bkkDate() && S.priceAsked !== bkkDate()) {
     S.priceAsked = bkkDate(); setTimeout(dailyPriceModal, 200);
@@ -329,14 +331,14 @@ async function boot() {
     catch (e) { return renderFatal(isNet(e) ? 'ครั้งแรกต้องต่ออินเทอร์เน็ตเพื่อลงทะเบียนเครื่อง' : errText(e)); }
   }
   if (sessionValid()) {
-    if (S.session.token) api('get_settings', { p_token: S.session.token }).then(r => { applySettings(r.settings, r.server_time); }).catch(e => { if (e.message === 'SESSION_INVALID') sessionExpired(); });
+    if (S.session.token) api('get_settings', { p_token: S.session.token }).then(r => { applySettings(r.settings, r.server_time); if (!me().must_change_pin && !needName() && needSig()) sigGate(); }).catch(e => { if (e.message === 'SESSION_INVALID') sessionExpired(); });
     setTimeout(pollPending, 1500);
     return go(isOwner() && location.hash === '#requests' ? 'requests' : (isOwner() ? 'bills' : 'buy'));
   }
   renderLogin();
 }
 function applySettings(st, serverTime) {
-  if (st) { S.settings = st; store('dd_settings', st); }
+  if (st) { S.settings = st; S.setFresh = true; store('dd_settings', st); }
   if (serverTime) { clockOffset = new Date(serverTime).getTime() - Date.now(); store('dd_clock_offset', clockOffset); }
 }
 function renderFatal(msg) { $('#app').innerHTML = `<div class="center col"><div class="logo xl">DD</div><p class="muted">${esc(msg)}</p><button class="btn" onclick="location.reload()">ลองใหม่</button></div>`; }
@@ -444,7 +446,7 @@ async function logout() {
   if (S.buy && S.buy.items.length && !confirm('มีบิลที่ยังไม่บันทึก ออกจากระบบเลยไหม?')) return;
   const tok = S.session && S.session.token;
   if (tok && !S.pending) api('logout', { p_token: tok }).catch(() => { });
-  saveSession(null); S.buy = null; S.loginTab = 'staff'; S.notif = null; S.notifOk = undefined; const am = $('#ackModal'); if (am) am.remove();
+  saveSession(null); S.buy = null; S.loginTab = 'staff'; S.notif = null; S.notifOk = undefined; const sg = $('#sigGate'); if (sg) sg.remove(); const am = $('#ackModal'); if (am) am.remove();
   renderLogin();
 }
 
@@ -861,7 +863,10 @@ function confirmBill() {
       catch (e) { if (!isNet(e)) { toast(errText(e), 'err'); busy(ev.target, false); return; } }
     }
     if (!ok) { toast(ERR.PIN_WRONG, 'err'); busy(ev.target, false); $('#cf_pin').value = ''; return; }
-    await saveBill(code);
+    busy(ev.target, false);
+    const sg = await staffSign(code, { doc: 'ใบรับซื้อ', desc: `ผู้ขาย: ${(S.buy.customer || {}).name || ''}`, amount: buyTotal() });
+    if (!sg || !S.buy) return;
+    busy(ev.target, true); await saveBill(code, sg);
   };
 }
 // เงินสดในลิ้นชัก: ดึงจากเซิร์ฟเวอร์ ถ้าออฟไลน์ใช้ค่าล่าสุดที่จำไว้ แล้วหักบิลเงินสดที่ยังไม่ส่งขึ้นระบบ
@@ -900,11 +905,11 @@ function jobToServer(B, logStatus) {
   const est = B.items.reduce((t, i) => t + num(i.pre_amount != null ? i.pre_amount : i.amount), 0);
   return { id: B.id, job_no: B.job_no, status: B.status, customer: B.customer, est_total: est, final_total: ['priced', 'done'].includes(B.status) ? buyTotalOf(B) : null,
     fee: num(B.fee), created_at: B.created_at, updated_at: B.updated_at, log_status: logStatus || '',
-    data: { items: B.items, cash: B.cash, note: B.note, bank: B.bank, melt_note: B.melt_note || '', measured_at: B.measured_at || null } };
+    data: { ret_sign: B.ret_sign || undefined, items: B.items, cash: B.cash, note: B.note, bank: B.bank, melt_note: B.melt_note || '', measured_at: B.measured_at || null } };
 }
 function jobFromServer(j) {
   const d = j.data || {};
-  return { id: j.id, job_no: j.job_no, status: j.status, customer: j.customer, items: d.items || [], cash: d.cash == null ? null : d.cash, note: d.note || '', bank: d.bank || '',
+  return { ret_sign: d.ret_sign || null, id: j.id, job_no: j.job_no, status: j.status, customer: j.customer, items: d.items || [], cash: d.cash == null ? null : d.cash, note: d.note || '', bank: d.bank || '',
     melt_note: d.melt_note || '', measured_at: d.measured_at || null, fee: num(j.fee), created_at: j.created_at, updated_at: j.updated_at, bill_no: j.bill_no,
     updated_by: j.updated_by, created_by: j.created_by, entry: newEntry() };
 }
@@ -1123,6 +1128,8 @@ function returnJob(B) {
     <p class="muted sm">รับค่าหลอมเป็นเงินสด · นับเป็นเงินเข้าในสรุปวันนี้ · พิมพ์ใบคืนก้อนทองให้ลูกค้าเซ็นรับ</p>
     <div class="row end"><button class="btn ghost" onclick="closeModal()">กลับ</button><button class="btn gold" id="rtOk">คืนก้อนทอง + พิมพ์ใบ</button></div>`);
   $('#rtOk').onclick = async () => {
+    const sg = await staffSign(me().code, { doc: 'ใบคืนก้อนทอง', desc: `${B.job_no || ''} · ${(B.customer || {}).name || ''}`, role: 'ผู้คืน' }); if (!sg) return;
+    B.ret_sign = { ...sg, name: staffFull(me().code) || me().nickname };
     B.fee = num($('#rtFee').value); B.status = 'returned'; closeModal();
     await saveJob(B, 'returned'); printReturnSlip(B); toast(`คืนก้อนทอง ${B.job_no} แล้ว`); S.buy = null; S.buyView = 'board'; renderBuy();
   };
@@ -1145,6 +1152,10 @@ function printQuote(B) {
     <div class="r-hr"></div><div class="r-row r-b r-l"><span>ราคาเบื้องต้น</span><span>${money(est)}</span></div>
     <div class="r-s r-j">ราคาจริงคิดจากน้ำหนักและเปอร์เซ็นต์หลังหลอม ซึ่งอาจลดลงเล็กน้อยจากน้ำประสาน/สิ่งเจือปน</div>`, `${B.job_no || 'ใบตีราคา'} ใบตีราคา ${c.name || ''}`.trim());
 }
+// ช่องลงชื่อฝั่งร้านบนใบ 58 มม. (มีลายเซ็นที่ยืนยันแล้ว / มีแค่ชื่อ)
+const staffSignHtml = (img, name, role) => img ? `<div class="r-sigimg"><img src="${img}" alt=""></div><div class="r-sign r-signed"><span>ลงชื่อ</span><i></i><span>${role}</span></div><div class="r-c r-s">(${esc(name)})</div>`
+  : `<div class="r-sign"><span>ลงชื่อ</span><i><b class="r-bname">${esc(name)}</b></i><span>${role}</span></div>`;
+const staffSignOps = (ops, im, name, role) => { if (im) ops.push({ k: 'sp', h: 10 }, { k: 'img', im, w: 230, maxh: 90 }, { k: 'sp', h: -26 }, { k: 'sign', a: 'ลงชื่อ', r: role }, { k: 't', t: `(${name})`, s: 18, c: 1, wrap: 1 }); else ops.push({ k: 'sp', h: 16 }, { k: 'sign', a: 'ลงชื่อ', r: role, mid: name }); };
 function printReturnSlip(B) {
   const M = metals(), c = B.customer || {};
   slipPreview('return', B, `${slipHead('ใบคืนก้อนทอง')}
@@ -1154,7 +1165,7 @@ function printReturnSlip(B) {
     <div class="r-hr"></div><div class="r-row r-b"><span>ค่าหลอม</span><span>${money(B.fee)} บาท</span></div>
     <div class="r-s r-j">ลูกค้าได้รับก้อนทองคืนครบถ้วนแล้ว</div>
     <div class="r-sign"><span>ลงชื่อ</span><i></i><span>ผู้รับคืน</span></div><div class="r-c r-s">(${esc(c.name || '')})</div>
-    <div class="r-sign"><span>ลงชื่อ</span><i><b class="r-bname">${esc(staffFull(me().code) || me().nickname)}</b></i><span>ผู้คืน</span></div>`, `${B.job_no} คืนก้อนทอง ${c.name || ''}`.trim());
+    ${staffSignHtml(B.ret_sign && B.ret_sign.img, (B.ret_sign && B.ret_sign.name) || staffFull(me().code) || me().nickname, 'ผู้คืน')}`, `${B.job_no} คืนก้อนทอง ${c.name || ''}`.trim());
 }
 
 // ---------------------------------------------------------------- ลายเซ็นลูกค้า
@@ -1245,7 +1256,7 @@ function nextBillNo() {
   const key = 'dd_seq_' + ymd.join(''); const n = load(key, 0) + 1; store(key, n);
   return `${S.device.device_id}-${be}${ymd[1]}${ymd[2]}-${String(n).padStart(4, '0')}`;
 }
-async function saveBill(staffCode) {
+async function saveBill(staffCode, sg) {
   const B = S.buy, total = buyTotal(), cash = B.cash == null ? total : Math.min(num(B.cash), total);
   const created = now().toISOString();
   const payload = {
@@ -1253,6 +1264,7 @@ async function saveBill(staffCode) {
     customer: { id_card: B.customer.id_card, name: B.customer.name, name_en: B.customer.name_en || null, birth: B.customer.birth || null, gender: B.customer.gender || null, address: B.customer.address || '', phone: B.customer.phone || '', photo: B.customer.photo || null, card_issue: B.customer.card_issue || null, card_expire: B.customer.card_expire || null, source: B.customer.source || null },
     items: B.items, total, pay_cash: cash, pay_transfer: total - cash, note: B.note || null,
     signature: B.signature || null, signed_at: B.signed_at || null, staff_name: staffFull(staffCode) || null,
+    staff_signature: sg ? sg.img : null, staff_signed_at: sg ? sg.at : null,
     job_id: B.job_no ? B.id : null, job_no: B.job_no || null, pay_bank: total - cash > 0 ? (B.bank || null) : null
   };
   const rec = { id: B.id, bill_no: payload.bill_no, created_at: created, synced: false, payload };
@@ -1345,14 +1357,11 @@ function receiptA4(b, staff, copyLabel) {
       <div class="tt"><span>รวมเงินที่จ่ายลูกค้า</span><b>${money(b.total, 2)}</b><i>(${bahtText(b.total)})</i></div></div>
     ${rc.consent ? `<p class="cons">${esc(rc.consent)}</p>` : ''}
     <div class="sg"><div><div class="im${isFinger(b.signature) ? ' fp' : ''}">${b.signature ? `<img src="${b.signature}" alt="">` : ''}</div><hr><b>(${esc(c.name)})</b><span>ผู้ขาย${b.signature && b.signed_at ? ` · ${sigWord(b.signature)} ${esc(thTime(b.signed_at))}` : ''}</span></div>
-      <div><div class="im">${staffSig(b) ? `<img src="${staffSig(b)}" alt="">` : ''}</div><hr><b>(${esc(who)})</b><span>ผู้รับซื้อ</span></div></div>
+      <div><div class="im">${staffSig(b) ? `<img src="${staffSig(b)}" alt="">` : ''}</div><hr><b>(${esc(who)})</b><span>ผู้รับซื้อ${staffSig(b) && b.staff_signed_at ? ` · ยืนยันเซ็น ${esc(thTime(b.staff_signed_at))}` : ''}</span></div></div>
     <footer>${esc(shop.footer || '')}</footer></section>`;
 }
-// ลายเซ็นผู้รับซื้อ: เก็บเป็นประวัติ [{img, at}] ต่อรหัส — บิลใช้ลายเซ็นที่มีอยู่ ณ วันออกบิล บิลเก่าจึงไม่เปลี่ยนตาม
-function staffSig(b) {
-  const l = (((S.settings.receipt || {}).staff_sigs || {})[b.staff_code] || []).filter(x => new Date(x.at) <= new Date(b.created_at));
-  return l.length ? l[l.length - 1].img || null : null;   // img ว่าง = ลบลายเซ็นแล้ว
-}
+// ลายเซ็นผู้รับซื้อ: ภาพถูกบันทึกติดบิลตอนกดยืนยันเซ็น เปลี่ยนลายเซ็นภายหลังบิลเก่าไม่เปลี่ยน
+const staffSig = (b) => b.staff_signature || null;
 function printReceipt(b, staff) {
   if (btOn() && navigator.bluetooth) return btPrintReceipt(b, staff);
   return chromePrint(b, staff);
@@ -1495,7 +1504,7 @@ async function slipOps(kind, B) {
       if (it.measured) LR('หลังหลอม', gram(it.weight) + ' ก. · ' + it.pct + '%', { s: 20 }); });
     HR(); LR('ค่าหลอม', money(B.fee) + ' บาท', { b: 1 }); T('ลูกค้าได้รับก้อนทองคืนครบถ้วนแล้ว', { s: 18, wrap: 1 });
     SP(34); ops.push({ k: 'sign', a: 'ลงชื่อ', r: 'ผู้รับคืน' }); T('(' + (c.name || '') + ')', { s: 18, c: 1 });
-    SP(16); ops.push({ k: 'sign', a: 'ลงชื่อ', r: 'ผู้คืน', mid: staffFull(me().code) || me().nickname });
+    staffSignOps(ops, B.ret_sign && B.ret_sign.img ? await imgLoad(B.ret_sign.img) : null, (B.ret_sign && B.ret_sign.name) || staffFull(me().code) || me().nickname, 'ผู้คืน');
   }
   HR(); T(shop.footer, { s: 20, c: 1, wrap: 1 }); SP(10);
   return ops;
@@ -1660,14 +1669,15 @@ async function savePawn() {
   if (!S.online || !S.session.token) return toast('ต้องออนไลน์เพื่อบันทึกตั๋วจำนำ', 'err');
   const cash = P.pay_cash === '' ? k.pay : Math.min(num(P.pay_cash), k.pay);
   signaturePad(async () => {
+    const sg = await staffSign(me().code, { doc: 'ใบรับซื้อตั๋วจำนำ', desc: `${P.customer.name} · ตั๋ว ${P.ticket_no}`, amount: k.pay }); if (!sg) return toast('ยังไม่ได้บันทึกตั๋ว', 'warn');
     const body = { id: P.id, customer: P.customer, pawnshop: P.pawnshop, ticket_no: String(P.ticket_no).trim(), pawn_date: P.pawn_date, due_date: P.due_date,
       principal: num(P.principal), interest_pct: num(P.interest_pct), metal: P.metal, item_desc: P.item_desc, est_weight: k.grams, est_pct: num(P.est_pct),
       gold_value: k.value, interest_est: k.interest, margin: k.margin, pay_amount: k.pay, pay_cash: cash, pay_transfer: k.pay - cash, pay_bank: P.pay_bank,
-      photo_front: P.photo_front, photo_back: P.photo_back, signature: P.signature, signed_at: P.signed_at };
+      photo_front: P.photo_front, photo_back: P.photo_back, signature: P.signature, signed_at: P.signed_at, staff_signature: sg.img, staff_signed_at: sg.at };
     try {
       const t = await api('pawn_create', { p_token: S.session.token, p_t: body });
       toast('บันทึกตั๋ว ' + t.doc_no + ' แล้ว');
-      const full = { ...t, signature: P.signature, customer: P.customer };
+      const full = { ...t, signature: P.signature, staff_signature: sg.img, customer: P.customer };
       S.pawn = null; S.pawnView = 'list'; S.pawnFilter = 'holding'; await renderPawn();
       pawnSlip('buy', full);
     } catch (e) { if (e.message === 'SESSION_INVALID') return sessionExpired(); toast('บันทึกไม่สำเร็จ: ' + errText(e), 'err'); }
@@ -1723,9 +1733,10 @@ function pawnSellModal(t) {
     const g = () => { $('#sbG').textContent = `กำไรจากการขายตั๋ว ${money(num($('#sbP').value) - num(t.cost))} บาท`; }; $('#sbP').oninput = (e) => { B.price = e.target.value; g(); }; g();
     const rc = $('#readCard'); if (rc) rc.onclick = () => readCard((cu) => { B.customer = cu; draw(); bind(); });
     $('#sbMan').onclick = () => { const n = prompt('ชื่อผู้ซื้อตั๋ว'); if (!n) return; const i = (prompt('เลขบัตร (ไม่บังคับ)') || '').replace(/\D/g, ''); B.customer = { name: n, id_card: i }; draw(); bind(); };
-    $('#sbOk').onclick = async (ev) => { if (!B.customer) return toast('ใส่ข้อมูลผู้ซื้อ', 'err'); if (num(B.price) <= 0) return toast('ใส่ราคา', 'err'); busy(ev.target, true);
-      try { const r = await api('pawn_sell', { p_token: S.session.token, p_id: t.id, p_price: num(B.price), p_method: $('#sbM').value, p_buyer: B.customer });
-        toast('ขายตั๋วแล้ว'); closeModal(); await renderPawn(); pawnSlip('sell', { ...t, ...r, buyer: B.customer }); } catch (e) { busy(ev.target, false); toast(errText(e), 'err'); } };
+    $('#sbOk').onclick = async (ev) => { if (!B.customer) return toast('ใส่ข้อมูลผู้ซื้อ', 'err'); if (num(B.price) <= 0) return toast('ใส่ราคา', 'err'); const method = $('#sbM').value;
+      const sg = await staffSign(me().code, { doc: 'ใบขายตั๋วจำนำ', desc: `ผู้ซื้อ: ${B.customer.name} · ตั๋ว ${t.ticket_no}`, amount: num(B.price), role: 'ผู้ขาย' }); if (!sg) return; busy(ev.target, true);
+      try { const r = await api('pawn_sell', { p_token: S.session.token, p_id: t.id, p_price: num(B.price), p_method: method, p_buyer: B.customer, p_sign: { img: sg.img, at: sg.at } });
+        toast('ขายตั๋วแล้ว'); closeModal(); await renderPawn(); pawnSlip('sell', { ...t, ...r, sell_signature: sg.img, buyer: B.customer }); } catch (e) { busy(ev.target, false); toast(errText(e), 'err'); } };
   };
   draw(); bind();
 }
@@ -1741,7 +1752,7 @@ function pawnRenewModal(t) {
 }
 // ใบรับซื้อตั๋ว / ใบขายตั๋ว — ดูตัวใหญ่ แล้วพิมพ์บลูทูธหรือหน้าต่าง Chrome
 function pawnSlip(kind, t) {
-  const c = t.customer || {}, b = t.buyer || {}, sell = kind === 'sell', staff = t.staff_name || staffFull(t.staff_code) || '';
+  const c = t.customer || {}, b = t.buyer || {}, sell = kind === 'sell', staff = (sell && t.sold_staff_name) || t.staff_name || staffFull(t.staff_code) || '', ssImg = sell ? t.sell_signature : t.staff_signature;
   const html = `${slipHead(sell ? 'ใบขายตั๋วจำนำ' : 'ใบรับซื้อตั๋วจำนำ')}
     <div class="r-row"><span>เลขที่</span><b>${esc(t.doc_no)}</b></div><div class="r-row"><span>วันที่</span><span>${esc(thDateTime(sell ? (t.sold_at || now()) : t.created_at))}</span></div><div class="r-hr"></div>
     <div class="r-b">${sell ? 'ผู้ซื้อ' : 'ผู้ขาย'}: ${esc(sell ? b.name || '' : c.name || '')}</div><div class="r-s">เลขบัตร ${esc(fmtId(sell ? b.id_card : c.id_card))}</div><div class="r-hr"></div>
@@ -1753,7 +1764,7 @@ function pawnSlip(kind, t) {
     <div class="r-hr"></div><div class="r-s r-j">${sell ? 'ผู้ซื้อรับตั๋วจำนำข้างต้นไว้แล้ว และรับทราบเงื่อนไข/วันครบกำหนดของโรงรับจำนำ' : 'ข้าพเจ้าขอโอนสิทธิ์ในตั๋วจำนำข้างต้นให้ร้าน และยืนยันว่าเป็นผู้จำนำตัวจริง ทรัพย์ในตั๋วเป็นของข้าพเจ้าโดยชอบด้วยกฎหมาย'}</div>
     ${!sell && t.signature ? `<div class="r-sigimg${isFinger(t.signature) ? ' fp' : ''}"><img src="${t.signature}"></div>` : ''}
     <div class="r-sign"><span>ลงชื่อ</span><i></i><span>${sell ? 'ผู้ซื้อ' : 'ผู้ขาย'}</span></div><div class="r-c r-s">(${esc(sell ? b.name || '' : c.name || '')})</div>
-    <div class="r-sign"><span>ลงชื่อ</span><i><b class="r-bname">${esc(staff)}</b></i><span>${sell ? 'ผู้ขาย' : 'ผู้รับซื้อ'}</span></div>`;
+    ${staffSignHtml(ssImg, staff, sell ? 'ผู้ขาย' : 'ผู้รับซื้อ')}`;
   const opsFn = async () => {
     const shop = S.settings.shop || {}, logo = await imgLoad(shop.logo), lg = logo && monoLogo(logo), sig = !sell && t.signature ? await imgLoad(t.signature) : null;
     const ops = [], T = (x, o = {}) => x != null && x !== '' && ops.push({ k: 't', t: String(x), ...o }), LR = (a, r, o = {}) => ops.push({ k: 'lr', a: String(a), r: String(r), ...o }), HR = () => ops.push({ k: 'hr' }), SP = (h) => ops.push({ k: 'sp', h });
@@ -1767,7 +1778,7 @@ function pawnSlip(kind, t) {
     HR(); T(sell ? 'ผู้ซื้อรับตั๋วจำนำข้างต้นไว้แล้ว และรับทราบเงื่อนไข/วันครบกำหนดของโรงรับจำนำ' : 'ข้าพเจ้าขอโอนสิทธิ์ในตั๋วจำนำข้างต้นให้ร้าน และยืนยันว่าเป็นผู้จำนำตัวจริง ทรัพย์ในตั๋วเป็นของข้าพเจ้าโดยชอบด้วยกฎหมาย', { s: 18, wrap: 1 });
     if (sig && sig.naturalWidth === FP_W && sig.naturalHeight === FP_H) { SP(10); ops.push({ k: 'img', im: sig, w: 200, maxh: 230 }); SP(4); } else if (sig) { SP(10); ops.push({ k: 'img', im: sig, w: 230, maxh: 90 }); SP(-26); } else SP(34);
     ops.push({ k: 'sign', a: 'ลงชื่อ', r: sell ? 'ผู้ซื้อ' : 'ผู้ขาย' }); T('(' + ((sell ? b.name : c.name) || '') + ')', { s: 18, c: 1 });
-    SP(16); ops.push({ k: 'sign', a: 'ลงชื่อ', r: sell ? 'ผู้ขาย' : 'ผู้รับซื้อ', mid: staff });
+    staffSignOps(ops, ssImg ? await imgLoad(ssImg) : null, staff, sell ? 'ผู้ขาย' : 'ผู้รับซื้อ');
     HR(); T(shop.footer, { s: 20, c: 1, wrap: 1 }); T(t.doc_no, { s: 18, c: 1 }); SP(10);
     return ops;
   };
@@ -1854,10 +1865,11 @@ function billDetail(b) {
     ${can ? '<button class="btn danger" id="voidBtn">ยกเลิกบิล</button>' : ''}
     <button class="btn" id="reprint">พิมพ์ซ้ำ</button></div>`, { wide: true });
   $('#modal .modal').classList.add('a4m'); const fit = a4Fit($('#a4v'));
-  $('#reprint').onclick = () => { printReceipt(b, staff); };
-  if (b.has_signature && !b.signature && S.online && S.session.token) {
-    api('get_bill_signature', { p_token: S.session.token, p_id: b.id }).then(r => {
-      if (!r || !r.signature) return; b.signature = r.signature; b.signed_at = r.signed_at;
+  let sigLoad = null;
+  $('#reprint').onclick = async (ev) => { if (sigLoad) { busy(ev.target, true); await sigLoad; busy(ev.target, false); } printReceipt(b, staff); };
+  if (b.synced && !b.localOnly && !(b.signature && b.staff_signature) && S.online && S.session.token) {
+    sigLoad = api('get_bill_signature', { p_token: S.session.token, p_id: b.id }).then(r => {
+      if (!r || !(r.signature || r.staff_signature)) return; Object.assign(b, { signature: r.signature, signed_at: r.signed_at, staff_signature: r.staff_signature, staff_signed_at: r.staff_signed_at });
       const pv = $('#a4v'); if (pv && pv === fit.el) { pv.innerHTML = receiptA4(b, staff, ''); fit(); }
     }).catch(() => {});
   }
@@ -2883,7 +2895,7 @@ function nameModal() {
     const f = $('#nmFirst').value.trim(), l = $('#nmLast').value.trim();
     if (!f || !l) return toast('กรอกทั้งชื่อจริงและนามสกุล', 'err');
     busy(ev.target, true);
-    try { await saveMyName(f, l); closeModal(); toast('บันทึกชื่อแล้ว'); }
+    try { await saveMyName(f, l); closeModal(); toast('บันทึกชื่อแล้ว'); if (needSig()) sigGate(); }
     catch (e) { toast(S.online ? errText(e) : 'ต้องออนไลน์เพื่อบันทึกชื่อ', 'err'); busy(ev.target, false); }
   };
 }
@@ -2891,6 +2903,81 @@ async function saveMyName(f, l) {
   const r = await api('set_my_fullname', { p_token: S.session.token, p_first: f, p_last: l });
   S.session.staff.first_name = r.first_name; S.session.staff.last_name = r.last_name; saveSession(S.session);
   const x = (S.staffList || []).find(z => z.code === me().code); if (x) { x.full_name = r.first_name + ' ' + r.last_name; store('dd_staff_list', S.staffList); }
+}
+
+// ---------------------------------------------------------------- ลายเซ็นฝั่งร้าน (บังคับทุกคน · เจ้าตัวตั้งเอง)
+// S.settings.staff_sigs = { รหัส: { img, at } } · แก้ได้เฉพาะของตัวเองผ่าน set_my_signature
+const sigOf = (code) => { const x = ((S.settings || {}).staff_sigs || {})[code]; return x && x.img ? x : null; };
+const needSig = () => !!(S.session && S.session.token && S.setFresh && !sigOf(me().code));
+async function saveMySig(img) {
+  const x = await api('set_my_signature', { p_token: S.session.token, p_img: img });
+  S.settings.staff_sigs = { ...(S.settings.staff_sigs || {}), [me().code]: x }; store('dd_settings', S.settings);
+}
+function sigGate(change) {
+  if ($('#sigGate') || (!change && !needSig())) return;
+  const w = document.createElement('div'); w.className = 'modal-wrap'; w.id = 'sigGate'; document.body.appendChild(w);
+  let img = null;
+  const draw = () => {
+    w.innerHTML = `<div class="modal" role="dialog" aria-modal="true"><h2>${change ? 'เปลี่ยนลายเซ็นของคุณ' : 'ตั้งลายเซ็นของคุณก่อนเริ่มใช้งาน'}</h2>
+      <p class="muted sm">${esc(staffFull(me().code) || fullNameOf(me()) || me().nickname)} (${esc(me().code)}) · ตั้งครั้งเดียว ระบบจะดึงไปใส่ในเอกสารที่คุณกดยืนยันเซ็น · ต้องเป็นลายเซ็นของคุณเองเท่านั้น</p>
+      ${img ? `<div class="sg-box"><img src="${img}" alt="ลายเซ็นของคุณ"></div>` : '<div class="sg-box empty">ยังไม่มีลายเซ็น</div>'}
+      <div class="grid2"><button class="btn ghost" id="sgPad">✍️ เซ็นบนจอ / แผ่นเซ็น</button><label class="btn ghost sg-up">📁 อัปโหลดรูปลายเซ็น<input type="file" id="sgFile" accept="image/*" hidden></label></div>
+      <p class="muted sm">รูปที่อัปโหลด: เซ็นด้วยปากกาสีเข้มบนกระดาษขาวไม่มีเส้น ถ่ายให้เห็นเฉพาะลายเซ็น</p>
+      <button class="btn gold block" id="sgOk" ${img ? '' : 'disabled'}>ใช้ลายเซ็นนี้</button>
+      <button class="btn ghost block" id="sgOut" style="margin-top:8px">${change ? 'ยกเลิก' : 'ออกจากระบบ'}</button></div>`;
+    $('#sgPad').onclick = () => { const o = { customer: { name: staffFull(me().code) || me().nickname } }; signaturePad(() => { img = o.signature; draw(); }, { obj: o, title: 'ลายเซ็นของคุณ', desc: me().code, amount: null, staff: true }); };
+    $('#sgFile').onchange = async (e) => { const f = e.target.files[0]; if (!f) return; try { img = await sigFromPhoto(f); draw(); } catch (er) { toast(er.message === 'SIG_READ' ? 'อ่านลายเซ็นจากรูปไม่ออก — ใช้รูปพื้นขาว ปากกาสีเข้ม' : 'เปิดรูปไม่ได้ — ใช้ไฟล์ JPG หรือ PNG', 'err'); } };
+    $('#sgOut').onclick = () => { if (change) w.remove(); else logout(); };
+    $('#sgOk').onclick = async (ev) => {
+      busy(ev.target, true);
+      try { await saveMySig(img); w.remove(); toast('บันทึกลายเซ็นแล้ว'); if (change) { if (S.screen === 'pin') renderPin(); } else go(S.screen === 'login' ? 'buy' : S.screen); }
+      catch (e) { if (e.message === 'SESSION_INVALID') { w.remove(); return sessionExpired(); } toast(isNet(e) ? 'ต้องออนไลน์เพื่อบันทึกลายเซ็น' : errText(e), 'err'); busy(ev.target, false); }
+    };
+  };
+  draw();
+}
+// รูปถ่ายลายเซ็นบนกระดาษ → ตัดพื้นออก เหลือเฉพาะหมึก แล้วครอบให้พอดี
+async function sigFromPhoto(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const im = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('IMG')); i.src = url; });
+    const k = Math.min(1, 1200 / Math.max(im.width, im.height)), W = Math.max(1, Math.round(im.width * k)), H = Math.max(1, Math.round(im.height * k));
+    const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+    const c = mk(W, H), g = c.getContext('2d', { willReadFrequently: true }); g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); g.drawImage(im, 0, 0, W, H);
+    const d = g.getImageData(0, 0, W, H), px = d.data, L = new Float32Array(W * H);
+    for (let i = 0; i < L.length; i++) L[i] = px[i * 4] * .3 + px[i * 4 + 1] * .59 + px[i * 4 + 2] * .11;
+    // ความสว่างของกระดาษรอบๆ (ค่าสว่างสุดในแต่ละช่อง) กันเงา/แสงไม่เท่ากัน
+    const B = Math.max(16, Math.round(Math.max(W, H) / 24)), gw = Math.ceil(W / B), gh = Math.ceil(H / B), bg = new Float32Array(gw * gh);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const j = (y / B | 0) * gw + (x / B | 0); if (L[y * W + x] > bg[j]) bg[j] = L[y * W + x]; }
+    const paper = (x, y) => { const fx = Math.min(gw - 1, Math.max(0, x / B - .5)), fy = Math.min(gh - 1, Math.max(0, y / B - .5)), x0 = fx | 0, y0 = fy | 0, x1 = Math.min(gw - 1, x0 + 1), y1 = Math.min(gh - 1, y0 + 1), ax = fx - x0, ay = fy - y0;
+      return (bg[y0 * gw + x0] * (1 - ax) + bg[y0 * gw + x1] * ax) * (1 - ay) + (bg[y1 * gw + x0] * (1 - ax) + bg[y1 * gw + x1] * ax) * ay; };
+    const rows = new Uint32Array(H), cols = new Uint32Array(W); let ink = 0;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const i = y * W + x, a = Math.max(0, Math.min(1, (.8 - L[i] / Math.max(40, paper(x, y))) / .2));
+      px[i * 4] = px[i * 4 + 1] = px[i * 4 + 2] = 0; px[i * 4 + 3] = Math.round(a * 255); if (a > .5) { ink++; rows[y]++; cols[x]++; } }
+    if (ink < W * H * .0008 || ink > W * H * .3) throw new Error('SIG_READ');
+    const edge = (a, n) => { const cut = n; let i = 0, j = a.length - 1, t = 0; while (i < j && (t += a[i]) < cut) i++; t = 0; while (j > i && (t += a[j]) < cut) j--; return [i, j]; };
+    const cut = ink * .002, [y0, y1] = edge(rows, cut), [x0, x1] = edge(cols, cut); if (x1 - x0 < 20 || y1 - y0 < 8) throw new Error('SIG_READ');
+    g.putImageData(d, 0, 0);
+    const P = 6, bw = x1 - x0 + P * 2, bh = y1 - y0 + P * 2, z = Math.min(1, 600 / bw, 220 / bh), o = mk(Math.ceil(bw * z), Math.ceil(bh * z)), q = o.getContext('2d');
+    q.imageSmoothingQuality = 'high'; q.drawImage(c, x0 - P, y0 - P, bw, bh, 0, 0, o.width, o.height);
+    const out = o.toDataURL('image/png'); if (out.length > 190000) throw new Error('SIG_READ'); return out;
+  } finally { URL.revokeObjectURL(url); }
+}
+// กดยืนยันเซ็นก่อนออกเอกสารทุกครั้ง · ดึงลายเซ็นที่ตั้งไว้มาใช้ → { img, at } หรือ null ถ้ายกเลิก
+async function staffSign(code, { doc, desc = '', amount = null, role = 'ผู้รับซื้อ' }) {
+  if (!sigOf(code) && S.online && S.session.token) { try { const r = await api('get_settings', { p_token: S.session.token }); applySettings(r.settings, r.server_time); } catch (e) { } }
+  const x = sigOf(code), who = staffFull(code) || code;
+  if (!x) { if (code === me().code && S.session.token) sigGate(); toast(code === me().code ? 'ตั้งลายเซ็นของคุณก่อน (ต้องออนไลน์)' : `${code} ยังไม่ได้ตั้งลายเซ็น — ให้ ${code} เข้าระบบเพื่อตั้งก่อน`, 'err'); return null; }
+  return new Promise(res => {
+    const w = document.createElement('div'); w.className = 'modal-wrap'; w.id = 'staffSign';
+    w.innerHTML = `<div class="modal" role="alertdialog" aria-modal="true"><h2>ยืนยันเซ็น${esc(doc)}</h2>
+      <p>${desc ? esc(desc) : ''}${amount != null ? `<br><b class="ss-amt">${money(amount)} บาท</b>` : ''}</p>
+      <div class="sg-box"><img src="${x.img}" alt="ลายเซ็น"></div><p class="center-t"><b>(${esc(who)})</b><br><span class="muted sm">${esc(role)} · ${esc(code)}</span></p>
+      <p class="muted sm">กดยืนยัน = คุณตรวจรายการแล้ว และลงลายเซ็นนี้ในเอกสาร</p>
+      <div class="row end"><button class="btn ghost" id="ssNo">ยังไม่เซ็น</button><button class="btn gold" id="ssYes">✓ ยืนยันเซ็น</button></div></div>`;
+    document.body.appendChild(w); const end = (v) => { w.remove(); res(v); };
+    $('#ssNo').onclick = () => end(null); $('#ssYes').onclick = () => end({ img: x.img, at: now().toISOString() });
+  });
 }
 
 // ---------------------------------------------------------------- change PIN
@@ -2905,6 +2992,8 @@ function renderPin() {
     <div class="card narrow"><h2>ชื่อจริง-นามสกุล</h2><p class="muted sm">พิมพ์ในช่อง "ผู้รับซื้อ" ของใบรับซื้อ</p>
       <div class="grid2"><label>ชื่อจริง *<input id="fn1" value="${esc(me().first_name || (staffFull(me().code) || '').split(' ')[0] || '')}" maxlength="60"></label><label>นามสกุล *<input id="fn2" value="${esc(me().last_name || (staffFull(me().code) || '').split(' ').slice(1).join(' ') || '')}" maxlength="60"></label></div>
       <button class="btn ghost block" id="fngo">บันทึกชื่อจริง</button></div>
+    <div class="card narrow"><h2>ลายเซ็นของฉัน</h2>${sigOf(me().code) ? `<div class="sg-box"><img src="${sigOf(me().code).img}" alt="ลายเซ็นของฉัน"></div>` : '<p class="muted sm">ยังไม่มีลายเซ็น</p>'}
+      <button class="btn ghost block" id="sgChange">${sigOf(me().code) ? 'เปลี่ยนลายเซ็น' : 'ตั้งลายเซ็น'}</button><p class="muted sm">เอกสารที่เซ็นไปแล้วไม่เปลี่ยนตาม</p></div>
     <div class="card narrow"><label>ชื่อเล่นที่แสดงหลังรหัส<input id="nn" value="${esc(me().nickname)}" maxlength="20"></label><button class="btn ghost block" id="ngo">บันทึกชื่อเล่น</button></div>`);
   $('#pgo').onclick = async (ev) => {
     if (!S.session.token) return toast('ต้องออนไลน์เพื่อเปลี่ยน PIN', 'err');
@@ -2915,6 +3004,7 @@ function renderPin() {
     try { await api('change_pin', { p_token: S.session.token, p_old: p0, p_new: p1 }); await setVerifier(me().code, p1); S.session.staff.must_change_pin = false; saveSession(S.session); toast('เปลี่ยน PIN แล้ว'); go(isOwner() ? 'bills' : 'buy'); }
     catch (e) { toast(errText(e), 'err'); busy(ev.target, false); }
   };
+  $('#sgChange').onclick = () => { if (!S.session.token) return toast('ต้องออนไลน์เพื่อเปลี่ยนลายเซ็น', 'err'); sigGate(true); };
   $('#fngo').onclick = async (ev) => {
     const f = $('#fn1').value.trim(), l = $('#fn2').value.trim();
     if (!f || !l) return toast('กรอกทั้งชื่อจริงและนามสกุล', 'err');
@@ -3056,10 +3146,10 @@ function renderSettings() {
       <p class="muted sm">ใช้ได้กับเมาส์ปากกา (เช่น VEIKK) เมาส์ หรือจอสัมผัส · ระบบตัดเฉพาะส่วนที่มีลายเซ็นไปใส่ช่อง "ผู้ขาย" ในใบ · ช่อง "ผู้รับซื้อ" ใช้ชื่อจริง-นามสกุลของคนที่ทำบิล</p>
       <button class="btn gold block" id="saveRc">บันทึก</button></div>
       <div class="card"><div class="card-h"><h2>ลายเซ็นผู้รับซื้อ</h2></div>
-      <p class="muted sm">เซ็นเก็บไว้คนละครั้ง ใบรับซื้อจะใส่ลายเซ็นของคนที่ใส่ PIN ยืนยันบิลให้เอง · ให้เจ้าของลายเซ็นเป็นคนเซ็นเองเท่านั้น</p>
-      <div class="list">${(S.staffList.length ? S.staffList : [me()]).map(p => { const l = (rc.staff_sigs || {})[p.code] || [], cur = l.length ? l[l.length - 1] : {};
-        return `<div class="list-row"><div><b>${esc(staffFull(p.code) || p.nickname)}</b><br><span class="muted sm">${esc(p.code)}-${esc(p.nickname)}${cur.img ? ' · เซ็นเมื่อ ' + esc(thDateTime(cur.at)) : ''}</span></div>${cur.img ? `<img class="ssig" src="${cur.img}" alt="ลายเซ็น">` : '<span class="muted sm">ยังไม่มีลายเซ็น</span>'}
-        <div class="row"><button class="btn ghost sm" data-ssig="${esc(p.code)}">✍️ ${cur.img ? 'เซ็นใหม่' : 'เซ็น'}</button>${cur.img ? `<button class="btn ghost sm danger-t" data-ssdel="${esc(p.code)}">ลบ</button>` : ''}</div></div>`; }).join('')}</div></div>`;
+      <p class="muted sm">ทุกคนต้องตั้งลายเซ็นของตัวเองตอนเข้าระบบ คนอื่นตั้งแทนไม่ได้ · ก่อนออกเอกสารระบบให้กดยืนยันเซ็นทุกครั้ง</p>
+      <div class="list">${(S.staffList.length ? S.staffList : [me()]).map(p => { const cur = sigOf(p.code);
+        return `<div class="list-row"><div><b>${esc(staffFull(p.code) || p.nickname)}</b><br><span class="muted sm">${esc(p.code)}-${esc(p.nickname)}${cur ? ' · ตั้งเมื่อ ' + esc(thDateTime(cur.at)) : ''}</span></div>${cur ? `<img class="ssig" src="${cur.img}" alt="ลายเซ็น">` : '<span class="pill warn">ยังไม่ได้ตั้ง</span>'}
+        ${cur ? `<button class="btn ghost sm danger-t" data-ssdel="${esc(p.code)}">ลบ ให้ตั้งใหม่</button>` : ''}</div>`; }).join('')}</div></div>`;
   }
   shell('ตั้งค่า', `<div class="seg">${tabs.map(t => `<button data-st="${t[0]}" class="${setTab === t[0] ? 'on' : ''}">${t[1]}</button>`).join('')}</div>${body}`);
   $$('[data-st]').forEach(b => b.onclick = () => { setTab = b.dataset.st; renderSettings(); });
@@ -3137,19 +3227,9 @@ function renderSettings() {
     $('#saveC').onclick = (ev) => save('cancel', { enabled: $('#cEn').checked, limit: Math.max(0, num($('#cLim').value)), today_only: $('#cToday').checked }, ev.target);
   } else {
     $$('#rcSign [data-sm]').forEach(b => b.onclick = () => { $$('#rcSign [data-sm]').forEach(x => x.classList.toggle('on', x === b)); });
-    // ดึงค่าล่าสุดก่อนบันทึก กันเขียนทับลายเซ็นที่เพิ่มจากเครื่องอื่น
-    const freshRc = async () => (await api('get_settings', { p_token: S.session.token })).settings.receipt || {};
-    $('#saveRc').onclick = async (ev) => { const v = { copies: num($('#copies').value), consent: $('#consent').value.trim(), sign_mode: ($('#rcSign .on') || {}).dataset.sm || 'optional' };
-      let f = rc; if (S.session.token) { busy(ev.target, true); try { f = await freshRc(); } catch (e) { busy(ev.target, false); return toast(errText(e), 'err'); } busy(ev.target, false); }
-      save('receipt', { ...f, ...v }, ev.target); };
-    const putSig = async (code, img) => {
-      if (!S.session.token) return toast('ต้องออนไลน์เพื่อบันทึกลายเซ็น', 'err');
-      try { const f = await freshRc(), all = { ...(f.staff_sigs || {}) }; all[code] = [...(all[code] || []), { img, at: now().toISOString() }].slice(-5); await save('receipt', { ...f, staff_sigs: all }, null); }
-      catch (e) { toast(errText(e), 'err'); }
-    };
-    $$('[data-ssig]').forEach(b => b.onclick = () => { const code = b.dataset.ssig, o = { customer: { name: staffFull(code) || code } };
-      signaturePad(() => putSig(code, o.signature), { obj: o, title: 'ลายเซ็นผู้รับซื้อ', desc: code, amount: null, staff: true }); });
-    $$('[data-ssdel]').forEach(b => b.onclick = () => { if (confirm(`ลบลายเซ็นของ ${b.dataset.ssdel}? บิลใหม่จะไม่มีลายเซ็นคนนี้`)) putSig(b.dataset.ssdel, null); });
+    $('#saveRc').onclick = (ev) => save('receipt', { ...rc, copies: num($('#copies').value), consent: $('#consent').value.trim(), sign_mode: ($('#rcSign .on') || {}).dataset.sm || 'optional' }, ev.target);
+    $$('[data-ssdel]').forEach(b => b.onclick = async () => { const c = b.dataset.ssdel; if (!confirm(`ลบลายเซ็นของ ${c}? ${c} ต้องตั้งใหม่ก่อนออกเอกสาร (เอกสารเก่าไม่เปลี่ยน)`)) return;
+      try { await api('clear_staff_signature', { p_token: S.session.token, p_code: c }); const all = { ...(S.settings.staff_sigs || {}) }; delete all[c]; S.settings.staff_sigs = all; store('dd_settings', S.settings); toast('ลบแล้ว'); if (needSig()) sigGate(); else renderSettings(); } catch (e) { toast(errText(e), 'err'); } });
   }
 }
 function resizeImage(file, max) {

@@ -78,6 +78,8 @@
     logout: ({ p_token }) => { const a = auth(p_token); db.sessions.find(x => x.token === p_token).revoked_at = new Date().toISOString(); log(a.s, a.dev, 'logout'); return null; },
     get_settings: ({ p_token }) => { auth(p_token); return { settings: db.settings, server_time: new Date().toISOString() }; },
     save_setting: ({ p_token, p_key, p_value }) => { const a = owner(p_token); if (!['shop', 'prices', 'receipt', 'cancel', 'melt', 'sale', 'drawer', 'staff_view'].includes(p_key)) err('BAD_KEY'); db.settings[p_key] = p_value; log(a.s, a.dev, 'save_setting', { key: p_key }); return null; },
+    set_my_signature: ({ p_token, p_img }) => { const a = auth(p_token); if (!/^data:image\/png;base64,/.test(p_img || '')) err('BAD_SIGNATURE'); const x = { img: p_img, at: new Date().toISOString() }; db.settings.staff_sigs = { ...(db.settings.staff_sigs || {}), [a.s.code]: x }; log(a.s, a.dev, 'set_signature'); save(); return x; },
+    clear_staff_signature: ({ p_token, p_code }) => { const a = owner(p_token); const m = { ...(db.settings.staff_sigs || {}) }; delete m[p_code]; db.settings.staff_sigs = m; log(a.s, a.dev, 'clear_signature', { code: p_code }); save(); return null; },
     create_bill: ({ p_token, p_bill }) => {
       const a = auth(p_token);
       const ex = db.bills.find(b => b.id === p_bill.id); if (ex) return { id: ex.id, bill_no: ex.bill_no, duplicate: true };
