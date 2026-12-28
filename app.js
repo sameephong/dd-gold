@@ -4,7 +4,7 @@
 'use strict';
 const CFG = window.DD_CONFIG || {};
 const DEMO = !CFG.SUPABASE_URL;
-const APP_VERSION = '1.18.1';
+const APP_VERSION = '1.18.2';
 
 // ---------------------------------------------------------------- utils
 const $ = (s, el = document) => el.querySelector(s);
@@ -1304,6 +1304,37 @@ function receiptHtml(b, staff, copyLabel) {
 function buyerName(b, staff) {
   return b.staff_name || fullNameOf(staff) || staffFull(b.staff_code) || (staff ? staff.code + '-' + staff.nickname : b.staff_code) || '';
 }
+// ----- ใบรับซื้อ A4 (เลือกขนาดกระดาษแยกแต่ละเครื่อง: คอม = A4, มือถือ = 58 มม.)
+const paperA4 = () => load('dd_paper', /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent) ? '58' : 'a4') === 'a4';
+function bahtText(v) {
+  const D = ['', 'หนึ่ง', 'สอง', 'สาม', 'สี่', 'ห้า', 'หก', 'เจ็ด', 'แปด', 'เก้า'], P = ['', 'สิบ', 'ร้อย', 'พัน', 'หมื่น', 'แสน'];
+  const rd = (n) => { if (n >= 1e6) return rd(Math.floor(n / 1e6)) + 'ล้าน' + (n % 1e6 ? rd(n % 1e6) : ''); const q = String(n); let o = '';
+    for (let i = 0; i < q.length; i++) { const d = +q[i], p = q.length - i - 1; if (!d) continue; o += p === 1 ? (d === 1 ? 'สิบ' : d === 2 ? 'ยี่สิบ' : D[d] + 'สิบ') : p === 0 && d === 1 && q.length > 1 ? 'เอ็ด' : D[d] + P[p]; } return o; };
+  const c = Math.round(num(v) * 100), b = Math.floor(c / 100), st = c % 100;
+  return (b ? rd(b) + 'บาท' : st ? '' : 'ศูนย์บาท') + (st ? rd(st) + 'สตางค์' : 'ถ้วน');
+}
+function receiptA4(b, staff, copyLabel) {
+  const shop = S.settings.shop || {}, rc = S.settings.receipt || {}, M = metals(), c = b.customer || {}, who = buyerName(b, staff);
+  const hasPre = b.items.some(i => i.pre_pct != null && i.pre_pct !== ''), pc = (v) => v == null || v === '' ? '–' : num(v).toFixed(2), gold = b.items.every(i => ['gold', 'nak'].includes(i.metal));
+  const row = (it, i) => { const lump = it.pre_pct != null && it.pre_pct !== '', x = it.xrf_post || (lump ? null : it.xrf);
+    return `<tr><td class="c">${i + 1}</td><td><b>${esc(M[it.metal] ? M[it.metal].label : it.metal)} · ${esc(it.kind || '')}</b>${x && x.els ? `<small>ผล X-ray: ${Object.entries(x.els).sort((p, q) => q[1] - p[1]).slice(0, 6).map(([k, v]) => `<span>${esc(k)} ${num(v).toFixed(2)}%</span>`).join(' · ')}</small>` : ''}</td>
+      ${hasPre ? `<td class="r">${lump ? gram(it.pre_weight) : '–'}</td>` : ''}<td class="r"><b>${gram(it.weight)}</b></td>${hasPre ? `<td class="r">${lump ? pc(it.pre_pct) : '–'}</td>` : ''}<td class="r"><b>${pc(it.pct)}</b></td>
+      <td class="r">${money(it.price_per_g)}</td><td class="r"><b>${money(it.amount)}</b></td></tr>`; };
+  return `<section class="a4">
+    <header>${shop.logo ? `<img src="${shop.logo}" alt="">` : ''}<div class="s"><h1>${esc(shop.name || '')}</h1><p>${[shop.name2, shop.branch].filter(Boolean).map(esc).join(' · ')}</p>${shop.address ? `<p>${esc(shop.address)}</p>` : ''}${shop.phone || shop.line ? `<p>${[shop.phone && 'โทร ' + shop.phone, shop.line && 'LINE ' + shop.line].filter(Boolean).map(esc).join(' · ')}</p>` : ''}</div>
+      <div class="n"><h2>ใบรับซื้อ</h2>${copyLabel ? `<span class="cp">${esc(copyLabel)}</span>` : ''}</div></header>
+    ${b.status === 'void' ? '<div class="void">*** ยกเลิกแล้ว ***</div>' : ''}
+    <div class="info"><div><h3>ผู้ขาย</h3><p class="nm">${esc(c.name)}</p><p>เลขบัตรประชาชน ${esc(fmtId(c.id_card))}</p>${c.address ? `<p>${esc(c.address)}</p>` : ''}${c.phone ? `<p>โทร ${esc(c.phone)}</p>` : ''}</div>
+      <table class="meta"><tr><td>เลขที่</td><td><b>${esc(b.bill_no)}</b></td></tr><tr><td>วันที่</td><td>${esc(thDateTime(b.created_at))}</td></tr>${b.job_no ? `<tr><td>งาน</td><td>${esc(b.job_no)}</td></tr>` : ''}<tr><td>ผู้รับซื้อ</td><td>${esc(who)}</td></tr></table></div>
+    <table class="it"><thead>${hasPre ? `<tr><th rowspan="2">#</th><th rowspan="2" class="l">รายการ</th><th colspan="2">น้ำหนัก (กรัม)</th><th colspan="2">${gold ? '% ทอง' : '%'}</th><th rowspan="2">บาท/กรัม</th><th rowspan="2">เป็นเงิน (บาท)</th></tr><tr><th>ก่อนหลอม</th><th>หลังหลอม</th><th>ก่อนหลอม</th><th>หลังหลอม</th></tr>`
+      : `<tr><th>#</th><th class="l">รายการ</th><th>น้ำหนัก (กรัม)</th><th>${gold ? '% ทอง' : '%'}</th><th>บาท/กรัม</th><th>เป็นเงิน (บาท)</th></tr>`}</thead><tbody>${b.items.map(row).join('')}</tbody></table>
+    <div class="sum"><div><p>น้ำหนักรวม <b>${gram(b.items.reduce((t, i) => t + num(i.weight), 0))} กรัม</b></p>${b.pay_cash ? `<p>รับเงินสด <b>${money(b.pay_cash)}</b> บาท</p>` : ''}${b.pay_transfer ? `<p>รับโอน <b>${money(b.pay_transfer)}</b> บาท</p>${b.pay_bank ? `<p>โอนเข้า ${esc(b.pay_bank)}</p>` : ''}` : ''}${b.note ? `<p>หมายเหตุ: ${esc(b.note)}</p>` : ''}</div>
+      <div class="tt"><span>รวมเงินที่จ่ายลูกค้า</span><b>${money(b.total, 2)}</b><i>(${bahtText(b.total)})</i></div></div>
+    ${rc.consent ? `<p class="cons">${esc(rc.consent)}</p>` : ''}
+    <div class="sg"><div><div class="im${isFinger(b.signature) ? ' fp' : ''}">${b.signature ? `<img src="${b.signature}" alt="">` : ''}</div><hr><b>(${esc(c.name)})</b><span>ผู้ขาย${b.signature && b.signed_at ? ` · ${sigWord(b.signature)} ${esc(thTime(b.signed_at))}` : ''}</span></div>
+      <div><div class="im"></div><hr><b>(${esc(who)})</b><span>ผู้รับซื้อ</span></div></div>
+    <footer>${esc(shop.footer || '')}</footer></section>`;
+}
 function printReceipt(b, staff) {
   if (btOn() && navigator.bluetooth) return btPrintReceipt(b, staff);
   return chromePrint(b, staff);
@@ -1313,7 +1344,7 @@ function chromePrint(b, staff) {
   if (t) { document.title = t; const back = () => { document.title = t0; window.removeEventListener('afterprint', back); }; window.addEventListener('afterprint', back); setTimeout(back, 60000); }
   const copies = Math.max(1, Math.min(3, num((S.settings.receipt || {}).copies) || 1));
   const labels = copies === 1 ? [''] : ['ลูกค้า', 'ร้าน', 'สำเนา'].slice(0, copies);
-  $('#print').innerHTML = labels.map(l => receiptHtml(b, staff, l)).join('<div class="r-break"></div>');
+  $('#print').innerHTML = paperA4() ? labels.map(l => receiptA4(b, staff, l)).join('') : labels.map(l => receiptHtml(b, staff, l)).join('<div class="r-break"></div>');
   setTimeout(() => window.print(), 150);
 }
 
@@ -2781,9 +2812,12 @@ function renderMore() {
     <div id="hwSt">${helperOn() ? '<p class="muted sm">เครื่องนี้เชื่อมไว้แล้ว</p>' : ''}</div>
     <div class="row"><button class="btn" id="hwTest">${helperOn() ? 'เช็กอุปกรณ์' : 'เชื่อมอุปกรณ์'}</button>${helperOn() ? '<button class="btn ghost" id="hwOff">เลิกเชื่อมเครื่องนี้</button>' : ''}</div></div>
     <div class="card"><h2>เครื่องพิมพ์ใบเสร็จ</h2>
+    <label>ขนาดใบรับซื้อของเครื่องนี้<select id="paperSel"><option value="a4" ${paperA4() ? 'selected' : ''}>A4 เต็มแผ่น (เครื่องพิมพ์ทั่วไป เช่น Canon)</option><option value="58" ${paperA4() ? '' : 'selected'}>ใบเล็ก 58 มม.</option></select></label>
+    <p class="muted sm">พิมพ์ผ่านบลูทูธจะเป็นใบเล็กเสมอ · ใบตีราคา ใบคืนก้อนทอง และตั๋วจำนำ ยังเป็นใบเล็ก</p>
     <label class="chk-row"><input type="checkbox" id="btOn" ${btOn() ? 'checked' : ''}> <span>พิมพ์ผ่าน<b>บลูทูธ</b> (เครื่อง Y58) — ไม่ต้องลงไดรเวอร์</span></label>
     <p class="muted sm" id="btSt">${navigator.bluetooth ? (BT.ch ? 'เชื่อมอยู่: ' + esc(load('dd_bt_name', '')) : (load('dd_bt_name', '') ? 'เครื่องที่ใช้ล่าสุด: ' + esc(load('dd_bt_name', '')) + ' (ยังไม่ได้เชื่อมรอบนี้)' : 'ยังไม่ได้เชื่อมเครื่องพิมพ์')) : 'เบราว์เซอร์นี้ไม่รองรับบลูทูธ — ใช้ Google Chrome'}</p>
     <div class="row"><button class="btn ghost" id="btPair">เชื่อมเครื่องพิมพ์บลูทูธ</button></div></div>`);
+  $('#paperSel').onchange = (e) => { store('dd_paper', e.target.value); toast(e.target.value === 'a4' ? 'ใบรับซื้อเครื่องนี้: A4' : 'ใบรับซื้อเครื่องนี้: 58 มม.'); };
   $('#btOn').onchange = (e) => { store('dd_bt_print', e.target.checked); toast(e.target.checked ? 'ใช้การพิมพ์ผ่านบลูทูธ' : 'ใช้หน้าต่างพิมพ์ของ Chrome'); };
   $('#btPair').onclick = async () => { if (!navigator.bluetooth) return toast('ใช้ Google Chrome เพื่อเชื่อมบลูทูธ', 'err'); try { await btPick(); renderMore(); } catch (e) { if (e.name !== 'NotFoundError') toast('เชื่อมไม่สำเร็จ: ' + e.message, 'err'); } };
   $$('[data-go3]').forEach(b => b.onclick = () => b.dataset.go3 === 'todayprice' ? dailyPriceModal() : go(b.dataset.go3));

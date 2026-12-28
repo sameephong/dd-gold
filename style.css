@@ -404,3 +404,24 @@ input.auto{background:#F3EFE6;color:var(--gold-d);font-weight:700}
 [data-metalcard] .card-h{flex-wrap:wrap}
 .seg.metal{flex-wrap:wrap}.seg.metal button{min-width:84px}
 label.switch[hidden]{display:none}
+
+/* v1.18.2 ใบรับซื้อ A4 */
+@page a4{size:A4;margin:0}
+.a4{page:a4;width:210mm;padding:15mm 16mm 10mm;font-size:11pt;line-height:1.5;color:#1E1B16;background:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact;box-sizing:border-box}
+.a4+.a4{break-before:page}
+.a4 h1,.a4 h2,.a4 h3,.a4 p{margin:0}
+.a4 header{display:flex;gap:5mm;align-items:center;border-bottom:.6mm solid #C9A227;padding-bottom:4mm} .a4 header img{width:20mm;max-height:22mm;object-fit:contain;border-radius:2mm} .a4 .s{flex:1;min-width:0}
+.a4 h1{font-size:19pt;line-height:1.2} .a4 .s p{font-size:10pt;color:#4d473d} .a4 .n{text-align:right} .a4 h2{font-size:20pt;line-height:1.25;white-space:nowrap}
+.a4 .cp{display:inline-block;border:.3mm solid #1E1B16;border-radius:1.5mm;padding:0 3mm;font-size:10pt;font-weight:600}
+.a4 .void{color:var(--bad);font-size:18pt;font-weight:700;text-align:center;margin-top:3mm}
+.a4 .info{display:flex;gap:8mm;margin:5mm 0;justify-content:space-between} .a4 .info h3{font-size:10pt;color:#6B6458;font-weight:600} .a4 .nm{font-size:13pt;font-weight:700}
+.a4 .meta{font-size:11pt;border-collapse:collapse;align-self:flex-start} .a4 .meta td{padding:.4mm 0 .4mm 5mm;vertical-align:top;white-space:nowrap} .a4 .meta td:first-child{color:#6B6458}
+.a4 .it{width:100%;border-collapse:collapse;font-size:11pt} .a4 .it th{font-size:9pt;font-weight:600;background:#F3EFE6;padding:1.2mm 1.6mm;border:.25mm solid #CFC8BA;text-align:center;white-space:nowrap} .a4 .it th.l{text-align:left}
+.a4 .it td{padding:2.2mm 1.6mm;border:.25mm solid #CFC8BA;vertical-align:top} .a4 .it td.r{text-align:right;white-space:nowrap} .a4 .it td.c{text-align:center} .a4 .it small{display:block;font-size:9pt;color:#6B6458} .a4 .it small span{white-space:nowrap} .a4 .it tr{break-inside:avoid}
+.a4 .sum{display:flex;justify-content:space-between;gap:8mm;margin-top:5mm;align-items:flex-start;break-inside:avoid} .a4 .tt{border:.5mm solid #1E1B16;border-radius:2mm;padding:3mm 5mm;text-align:right;min-width:78mm} .a4 .tt span{display:block;font-size:10pt} .a4 .tt b{display:block;font-size:22pt;line-height:1.25} .a4 .tt i{font-style:normal;font-size:10pt}
+.a4 .cons{margin-top:6mm;font-size:10pt;border-left:1mm solid #C9A227;padding-left:4mm;break-inside:avoid}
+.a4 .sg{display:flex;gap:20mm;justify-content:space-around;margin-top:8mm;text-align:center;break-inside:avoid} .a4 .sg>div{flex:1;max-width:72mm;display:flex;flex-direction:column;justify-content:flex-end} .a4 .im{min-height:20mm;display:flex;align-items:flex-end;justify-content:center} .a4 .im img{max-height:20mm;max-width:100%} .a4 .im.fp img{max-height:34mm}
+.a4 .sg hr{width:100%;border:0;border-top:.3mm dotted #1E1B16;margin:0 0 1mm} .a4 .sg b,.a4 .sg span{display:block} .a4 .sg span{font-size:9.5pt;color:#6B6458} .a4 footer{text-align:center;font-size:9.5pt;color:#6B6458;margin-top:7mm}
+.a4{-webkit-box-decoration-break:clone;box-decoration-break:clone}
+.a4 .sum{font-size:11pt;border:0;padding:0} .a4 .sum p,.a4 .sum p b{font-size:11pt}
+@media print{html{background:#fff}}
