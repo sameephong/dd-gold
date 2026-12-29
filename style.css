@@ -407,7 +407,7 @@ label.switch[hidden]{display:none}
 
 /* v1.18.2 ใบรับซื้อ A4 */
 @page a4{size:A4;margin:0}
-.a4{font-family:'IBM Plex Sans Thai Looped','IBM Plex Sans Thai',sans-serif;page:a4;width:210mm;padding:15mm 16mm 10mm;font-size:11pt;line-height:1.5;color:#000;background:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact;box-sizing:border-box}
+.a4{font-family:'Sarabun','IBM Plex Sans Thai',sans-serif;page:a4;width:210mm;padding:15mm 16mm 10mm;font-size:11pt;line-height:1.5;color:#000;background:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact;box-sizing:border-box}
 .a4+.a4{break-before:page}
 .a4 h1,.a4 h2,.a4 h3,.a4 p{margin:0}
 .a4 header{display:flex;gap:5mm;align-items:center;border-bottom:.6mm solid #C9A227;padding-bottom:4mm} .a4 header img{width:20mm;max-height:22mm;object-fit:contain;border-radius:2mm} .a4 .s{flex:1;min-width:0}

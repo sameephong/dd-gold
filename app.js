@@ -4,7 +4,7 @@
 'use strict';
 const CFG = window.DD_CONFIG || {};
 const DEMO = !CFG.SUPABASE_URL;
-const APP_VERSION = '1.22.0';
+const APP_VERSION = '1.22.1';
 
 // ---------------------------------------------------------------- utils
 const $ = (s, el = document) => el.querySelector(s);
@@ -1497,7 +1497,7 @@ function printReceipt(b, staff) {
   return chromePrint(b, staff);
 }
 // เอกสาร A4 ใช้ฟอนต์มีหัว: รอฟอนต์พร้อมก่อนพิมพ์ (ไม่เกิน 3 วินาที ถ้าออฟไลน์ใช้ฟอนต์สำรอง)
-const DOC_FONT = 'IBM Plex Sans Thai Looped';
+const DOC_FONT = 'Sarabun';
 const docFont = () => Promise.race([Promise.all([400, 600, 700].map(w => document.fonts.load(`${w} 16px "${DOC_FONT}"`, 'กขAa1'))).catch(() => { }), new Promise(r => setTimeout(r, 3000))]);
 setTimeout(docFont, 4000);
 const printNow = () => docFont().then(() => setTimeout(() => window.print(), 150));
