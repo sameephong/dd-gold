@@ -4,7 +4,7 @@
 'use strict';
 const CFG = window.DD_CONFIG || {};
 const DEMO = !CFG.SUPABASE_URL;
-const APP_VERSION = '1.20.0';
+const APP_VERSION = '1.21.0';
 
 // ---------------------------------------------------------------- utils
 const $ = (s, el = document) => el.querySelector(s);
@@ -708,9 +708,28 @@ async function xrTick(force) {
   xrMounts = xrMounts.filter(m => m.el.isConnected); if (!xrMounts.length) return;
   let r = null; try { r = await helperGet('/xrf'); } catch (e) { r = { ok: false, error: 'NO_HELPER' }; }
   if (!(r.error === 'XRF_WRITING')) { S.xr = r; S.xrGot = Date.now(); }
+  // โหลดรูปชิ้นงานเมื่อไฟล์รูปเปลี่ยน
+  if (r.ok && r.data.photo && (S.xrPh || {}).id !== r.data.photo.id) { try { const p = await helperGet('/xrfphoto'); if (p.ok) S.xrPh = { id: p.data.id, at: p.data.at, img: await xrShrink(p.data.img) }; } catch (e) { } }
   xrMounts.filter(m => m.el.isConnected).forEach(m => xrDraw(m, force));
   clearTimeout(xrTimer); xrTimer = setTimeout(xrTick, r.error === 'NO_HELPER' ? 15000 : 3000);
 }
+// ย่อรูปให้เก็บติดบิลได้ (ไม่เกิน 400px)
+async function xrShrink(src) {
+  const im = await imgLoad(src); if (!im) throw new Error('IMG');
+  const k = Math.min(1, 400 / Math.max(im.naturalWidth, im.naturalHeight)), c = document.createElement('canvas'); c.width = Math.round(im.naturalWidth * k); c.height = Math.round(im.naturalHeight * k);
+  c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); return c.toDataURL('image/jpeg', .8);
+}
+// รูปเป็นของผลนี้ไหม: เครื่องบันทึกรูปตอนเริ่มวัด แล้วค่อยเขียนผลตอนวัดจบ (ห่างราว 1-3 นาที)
+// รูปใหม่กว่าผล = กำลังวัดชิ้นถัดไป · รูปเก่ากว่าผลเกิน 5 นาทีหรือเคยใช้กับผลอื่น = ของชิ้นก่อน · สุดท้ายพนักงานดูรูปยืนยันเอง
+function xrPhotoState(d) {
+  if (!d.photo) return 'none';
+  if (d.photo.id > d.id) return 'next';
+  const p = S.xrPh, u = load('dd_xr_ph', {})[d.photo.id];
+  if (d.photo.id < d.id - 5 * 60e3 || (u && u !== d.id)) return 'stale';
+  return p && p.id === d.photo.id ? 'ok' : 'wait';
+}
+const xrPhotoUsed = (pid, rid) => { const l = Object.entries({ ...load('dd_xr_ph', {}), [pid]: rid }).slice(-40); store('dd_xr_ph', Object.fromEntries(l)); };
+const XR_PH_TXT = { none: '📷 ยังไม่มีรูปชิ้นงาน — อัปเดต DD Helper เป็นรุ่น 2.1 ก่อน', stale: '📷 รูปยังเป็นของชิ้นก่อน — ถ้าต้องการรูป ให้วัดชิ้นนี้ใหม่', next: '⏳ เครื่องกำลังวัดชิ้นใหม่ — รอผลก่อน (% ด้านบนเป็นของครั้งก่อน)', wait: '📷 กำลังโหลดรูป…' };
 const XR_ERR = { NO_HELPER: 'ไม่พบ DD Helper — เปิดโปรแกรมในคอมร้านก่อน', NO_XRF: 'ไม่พบไฟล์ผลของเครื่อง X-ray', XRF_BAD: 'อ่านผล X-ray ไม่ได้ ลองวัดใหม่', KARAT_MODE: 'เครื่อง X-ray ตั้งเป็นกะรัต — เปลี่ยนเป็น % ก่อน' };
 function xrDraw(m, force) {
   const r = S.xr; if (!r) return;
@@ -718,6 +737,7 @@ function xrDraw(m, force) {
   const d = r.data, age = num(d.age_s) * 1000 + (Date.now() - S.xrGot), key = xrMain(m.metal()), v = num(d.els[key]);
   const warn = xrWarn(d.els, key), used = xrUsed().includes(d.id), old = age > XR_MAX_AGE;
   const els = Object.entries(d.els).filter(x => num(x[1]) > 0).sort((a, b) => b[1] - a[1]);
+  const ph = xrPhotoState(d);
   const head = `<div class="xr-h"><span>⚡ ผลจากเครื่อง X-ray</span><span class="muted sm">วัดเมื่อ ${esc(thTime(d.at))} · <span data-xrage>${xrAgo(age)}</span></span></div>`;
   let h;
   if (old) h = `<div class="xr off">⚡ X-ray: ผลล่าสุดวัดเมื่อ ${esc(thDateTime(d.at))} (เก่าเกิน 15 นาที) — วัดชิ้นนี้ใหม่ ผลจะขึ้นเอง</div>`;
@@ -726,14 +746,16 @@ function xrDraw(m, force) {
       ${key ? `<div class="xr-au">${v.toFixed(2)}% <small>${EL_TH[key] || key} (${key})</small></div>` : '<p class="muted sm">โลหะนี้ไม่ได้ผูกกับ X-ray — ใส่ % เอง</p>'}
       <div class="xr-el">${els.map(([k, x]) => `<span class="${(k === 'W' && x >= .5) || (key === 'Au' && ['Ir', 'Ru', 'Os'].includes(k) && x >= 1) ? 'w' : ''}">${esc(k)} ${num(x).toFixed(2)}</span>`).join('')}</div>
       ${key && !v ? `<div class="xr-w">⚠️ ไม่พบ${EL_TH[key] || key}ในชิ้นนี้</div>` : ''}${warn.map(x => `<div class="xr-w">⚠️ ${esc(x)}</div>`).join('')}
+      ${ph === 'ok' ? `<label class="xr-ph"><img src="${S.xrPh.img}" alt="รูปชิ้นงานจากเครื่อง X-ray"><span><input type="checkbox" data-xrph checked> แนบรูปนี้<br><small class="muted">ถ่ายเมื่อ ${esc(thTime(S.xrPh.at))} · ดูให้ตรงกับชิ้นที่วัด ถ้าไม่ใช่ให้เอาติ๊กออก</small></span></label>` : `<p class="xr-nph sm">${XR_PH_TXT[ph]}</p>`}
       ${used ? '<p class="muted sm">✓ ผลนี้ใช้ไปแล้ว — ถ้าเป็นชิ้นใหม่ให้วัดก่อน</p>' : ''}
       <div class="row"><button class="btn ${used || warn.length ? 'ghost' : 'gold'} grow" data-xruse ${v ? '' : 'disabled'}>${used ? 'ใช้ผลเดิมซ้ำ' : warn.length ? m.label + ' (มีคำเตือน)' : '✓ ' + m.label}</button><button class="btn ghost" data-xrre>↻ ดึงใหม่</button></div></div>`;
   }
-  const sig = [d.id, key, used, old].join('|');
+  const sig = [d.id, key, used, old, ph, (d.photo || {}).id].join('|');
   if (m.sig === sig && m.last && !force) { const a = m.el.querySelector('[data-xrage]'); if (a) a.textContent = xrAgo(age); return; }
   m.sig = sig; m.last = h; m.el.innerHTML = h;
   const u = m.el.querySelector('[data-xruse]'), re = m.el.querySelector('[data-xrre]');
-  if (u) u.onclick = () => { xrMarkUsed(d.id); m.onUse(v, { at: d.at, els: Object.fromEntries(els) }); toast(`ใส่ ${v}% จาก X-ray แล้ว`, warn.length ? 'warn' : 'ok'); xrMounts.forEach(x => xrDraw(x)); };
+  if (u) u.onclick = () => { const cb = m.el.querySelector('[data-xrph]'), pic = cb && cb.checked && S.xrPh ? { photo: S.xrPh.img, photo_at: S.xrPh.at } : {};
+    if (pic.photo) xrPhotoUsed(S.xrPh.id, d.id); xrMarkUsed(d.id); m.onUse(v, { at: d.at, els: Object.fromEntries(els), ...pic }); toast(`ใส่ ${v}%${pic.photo ? ' พร้อมรูป' : ''} จาก X-ray แล้ว`, warn.length ? 'warn' : 'ok'); xrMounts.forEach(x => xrDraw(x)); };
   if (re) re.onclick = () => xrTick(true);
 }
 
@@ -1065,7 +1087,7 @@ function renderJobStage() {
         : `<div class="banner ok" style="display:block">✓ น้ำหนักหายไม่เกินเกณฑ์ ${lossWarn()}%</div>`;
     };
     $$('[data-aw],[data-ap]').forEach(i => i.oninput = () => { if (i.dataset.ap != null) delete lumps[+i.dataset.ap].xrf_post; upd(); }); upd();
-    lumps.forEach((it, k) => xrMount($(`[data-xrlump="${k}"]`), () => it.metal, (pct, x) => { $(`[data-ap="${k}"]`).value = pct; it.xrf_post = x; upd(); const w = $(`[data-aw="${k}"]`); if (!num(w.value)) w.focus(); }, 'ใส่เป็น % หลังหลอม'));
+    lumps.forEach((it, k) => xrMount($(`[data-xrlump="${k}"]`), () => it.metal, (pct, x) => { $(`[data-ap="${k}"]`).value = pct; if (it.xrf && it.xrf.at === x.at) { delete x.photo; delete x.photo_at; toast('ผลนี้วัดก่อนหลอม — ควรวัดก้อนหลังหลอมใหม่', 'warn'); } it.xrf_post = x; upd(); const w = $(`[data-aw="${k}"]`); if (!num(w.value)) w.focus(); }, 'ใส่เป็น % หลังหลอม'));
     $('#meltNote').oninput = (e) => { B.melt_note = e.target.value; };
     on('jbShow', () => { upd(); customerCompare(B); });
     on('jbMeasured', async () => {
@@ -1146,11 +1168,13 @@ function askConsent(B, kind) {
       }, { obj: o, title: CONSENT_TITLE[kind], desc: items.map(i => `${i.kind} ${gram(i.weight)} ก.`).join(' · '), amount: null }); };
   });
 }
-function consentA4(x, kind, jobNo) {
+const prePhotos = (B) => (B.photos || []).filter(p => p.s === 'pre').concat((B.items || []).map((it, i) => it.xrf && it.xrf.photo ? { i, img: it.xrf.photo, at: it.xrf.photo_at } : null).filter(Boolean));
+function consentA4(x, kind, jobNo, pics = []) {
   const shop = S.settings.shop || {}, M = metals();
   return `<section class="a4"><header>${shop.logo ? `<img src="${shop.logo}" alt="">` : ''}<div class="s"><h1>${esc(shop.name || '')}</h1><p>${[shop.name2, shop.branch].filter(Boolean).map(esc).join(' · ')}</p>${shop.address ? `<p>${esc(shop.address)}</p>` : ''}${shop.phone ? `<p>โทร ${esc(shop.phone)}</p>` : ''}</div><div class="n"><h2 class="cs-h">${kind === 'melt' ? 'ใบยินยอม<br>ให้ฝนเปิดผิวและหลอม' : 'ใบยินยอม<br>ให้ฝนเปิดผิว'}</h2></div></header>
     <div class="info"><div><h3>เจ้าของทรัพย์สิน</h3><p class="nm">${esc(x.name)}</p><p>เลขบัตรประชาชน ${esc(fmtId(x.id_card))}</p></div><table class="meta"><tr><td>งาน</td><td><b>${esc(jobNo || '')}</b></td></tr><tr><td>เซ็นเมื่อ</td><td>${esc(thDateTime(x.at))}</td></tr><tr><td>ผู้รับเรื่อง</td><td>${esc(x.staff_name || '')}</td></tr></table></div>
     <table class="it"><thead><tr><th>#</th><th class="l">รายการ</th><th>น้ำหนัก (กรัม)</th><th>%</th>${kind === 'melt' ? '<th>ราคาเบื้องต้น (บาท)</th>' : ''}</tr></thead><tbody>${x.items.map((i, n) => `<tr><td class="c">${n + 1}</td><td><b>${esc((M[i.metal] || {}).label || i.metal)} · ${esc(i.kind)}</b></td><td class="r">${gram(i.weight)}</td><td class="r">${num(i.pct).toFixed(2)}</td>${kind === 'melt' ? `<td class="r">${money(i.amount)}</td>` : ''}</tr>`).join('')}</tbody></table>
+    ${pics.length ? `<div class="xb">${pics.map(p => `<figure><img src="${p.img}" alt=""><figcaption>รายการที่ ${p.i + 1} ก่อนหลอม ${p.at ? esc(thTime(p.at)) : ''}</figcaption></figure>`).join('')}</div>` : ''}
     <ol class="cs-terms">${x.terms.map(t => `<li>${esc(t)}</li>`).join('')}</ol>
     <p class="cs-yes">☑ ยินยอมให้ฝนเปิดผิว${kind === 'melt' ? ' &nbsp; ☑ ยินยอมให้หลอม' : ''} — ลูกค้าเซ็น<b>ก่อน</b>เริ่มดำเนินการ</p>
     <div class="sg"><div><div class="im${isFinger(x.img) ? ' fp' : ''}"><img src="${x.img}" alt=""></div><hr><b>(${esc(x.name)})</b><span>ผู้ให้ความยินยอม · ${sigWord(x.img)} ${esc(thTime(x.at))}</span></div>
@@ -1158,9 +1182,9 @@ function consentA4(x, kind, jobNo) {
 }
 function consentView(B, kind) {
   const x = B.consent[kind];
-  modal(`<div class="a4-view" id="a4v">${consentA4(x, kind, B.job_no)}</div><div class="row end"><button class="btn ghost" onclick="closeModal()">ปิด</button><button class="btn" id="csPrint">พิมพ์ (A4)</button></div>`, { wide: true });
+  modal(`<div class="a4-view" id="a4v">${consentA4(x, kind, B.job_no, prePhotos(B))}</div><div class="row end"><button class="btn ghost" onclick="closeModal()">ปิด</button><button class="btn" id="csPrint">พิมพ์ (A4)</button></div>`, { wide: true });
   $('#modal .modal').classList.add('a4m'); a4Fit($('#a4v'));
-  $('#csPrint').onclick = () => { const t0 = document.title; document.title = `${B.job_no || ''} ใบยินยอม ${x.name}`.trim(); window.addEventListener('afterprint', () => { document.title = t0; }, { once: true }); $('#print').innerHTML = consentA4(x, kind, B.job_no); setTimeout(() => window.print(), 150); };
+  $('#csPrint').onclick = () => { const t0 = document.title; document.title = `${B.job_no || ''} ใบยินยอม ${x.name}`.trim(); window.addEventListener('afterprint', () => { document.title = t0; }, { once: true }); $('#print').innerHTML = consentA4(x, kind, B.job_no, prePhotos(B)); setTimeout(() => window.print(), 150); };
 }
 // ใบรับซื้อใบเดียว 2 จุดเซ็น: 1 ยินยอมฝน/หลอม (เซ็นก่อนหลอม) · 2 ยินยอมขาย (เซ็นหลังหลอม)
 const meltConsent = (b) => { const x = b.consent && b.consent.melt; return x && x.img ? x : null; };
@@ -1327,13 +1351,19 @@ function nextBillNo() {
   const key = 'dd_seq_' + ymd.join(''); const n = load(key, 0) + 1; store(key, n);
   return `${S.device.device_id}-${be}${ymd[1]}${ymd[2]}-${String(n).padStart(4, '0')}`;
 }
+// รูป X-ray เก็บแยกจากรายการ เพื่อให้หน้ารายการบิลโหลดเร็ว · photos = [{ i: ลำดับรายการ, s: pre/post, img, at }]
+function splitPhotos(items) {
+  const photos = [], cut = (x, i, s) => { if (!x) return x; const { photo, photo_at, ...o } = x; if (photo) photos.push({ i, s, img: photo, at: photo_at }); return o; };
+  const out = items.map((it, i) => ({ ...it, ...(it.xrf ? { xrf: cut(it.xrf, i, it.pre_pct != null && it.pre_pct !== '' ? 'pre' : 'post') } : {}), ...(it.xrf_post ? { xrf_post: cut(it.xrf_post, i, 'post') } : {}) }));
+  return { items: out, photos: photos.length ? photos : null };
+}
 async function saveBill(staffCode, sg) {
   const B = S.buy, total = buyTotal(), cash = B.cash == null ? total : Math.min(num(B.cash), total);
   const created = now().toISOString();
   const payload = {
     id: B.id, bill_no: nextBillNo(), staff_code: staffCode, device_id: S.device.device_id, created_at: created,
     customer: { id_card: B.customer.id_card, name: B.customer.name, name_en: B.customer.name_en || null, birth: B.customer.birth || null, gender: B.customer.gender || null, address: B.customer.address || '', phone: B.customer.phone || '', photo: B.customer.photo || null, card_issue: B.customer.card_issue || null, card_expire: B.customer.card_expire || null, source: B.customer.source || null },
-    items: B.items, total, pay_cash: cash, pay_transfer: total - cash, note: B.note || null,
+    ...splitPhotos(B.items), total, pay_cash: cash, pay_transfer: total - cash, note: B.note || null,
     signature: B.signature || null, signed_at: B.signed_at || null, staff_name: staffFull(staffCode) || null,
     staff_signature: sg ? sg.img : null, staff_signed_at: sg ? sg.at : null,
     consent: B.consent || null,
@@ -1411,11 +1441,20 @@ function bahtText(v) {
   const c = Math.round(num(v) * 100), b = Math.floor(c / 100), st = c % 100;
   return (b ? rd(b) + 'บาท' : st ? '' : 'ศูนย์บาท') + (st ? rd(st) + 'สตางค์' : 'ถ้วน');
 }
+// กรอบผล X-ray ต่อรายการ: รูปก่อน/หลังหลอม + ทุกธาตุที่เครื่องเจอ
+function xrayBlock(b, it, i) {
+  const lump = it.pre_pct != null && it.pre_pct !== '', post = it.xrf_post || (lump ? null : it.xrf), x = post || it.xrf, pic = (b.photos || []).filter(p => p.i === i);
+  if (!(x && x.els) && !pic.length) return '';
+  const els = x && x.els ? Object.entries(x.els).filter(e => num(e[1]) > 0).sort((p, q) => q[1] - p[1]) : [], many = b.items.length > 1;
+  return `<div class="xb">${pic.map(p => `<figure><img src="${p.img}" alt=""><figcaption>${lump ? (p.s === 'pre' ? 'ก่อนหลอม' : 'หลังหลอม') : 'ชิ้นงาน'} ${p.at ? esc(thTime(p.at)) : ''}</figcaption></figure>`).join('')}
+    <div class="xt"><h3>ผลตรวจ X-ray${lump ? (post ? ' หลังหลอม' : ' ก่อนหลอม') : ''}${many || b.job_no ? ` · ${b.job_no ? 'งาน ' + esc(b.job_no) + '-' : 'รายการที่ '}${i + 1}` : ''}</h3>${x && x.at ? `<p>วัดเมื่อ ${esc(thDateTime(x.at))} · พบ ${els.length} ธาตุ</p>` : ''}
+      <div class="eg${pic.length > 1 ? ' c3' : ''}">${els.map(([k, v], n) => `<span class="${n ? '' : 'top'}">${esc(EL_TH[k] || k)} (${esc(k)}) <b>${num(v).toFixed(2)}%</b></span>`).join('')}</div></div></div>`;
+}
 function receiptA4(b, staff, copyLabel) {
   const shop = S.settings.shop || {}, rc = S.settings.receipt || {}, M = metals(), c = b.customer || {}, who = buyerName(b, staff);
   const hasPre = b.items.some(i => i.pre_pct != null && i.pre_pct !== ''), pc = (v) => v == null || v === '' ? '–' : num(v).toFixed(2), gold = b.items.every(i => ['gold', 'nak'].includes(i.metal));
-  const row = (it, i) => { const lump = it.pre_pct != null && it.pre_pct !== '', x = it.xrf_post || (lump ? null : it.xrf);
-    return `<tr><td class="c">${i + 1}</td><td><b>${esc(M[it.metal] ? M[it.metal].label : it.metal)} · ${esc(it.kind || '')}</b>${x && x.els ? `<small>ผล X-ray: ${Object.entries(x.els).filter(e => num(e[1]) > 0).sort((p, q) => q[1] - p[1]).map(([k, v]) => `<span>${esc(k)} ${num(v).toFixed(2)}%</span>`).join(' · ')}</small>` : ''}</td>
+  const row = (it, i) => { const lump = it.pre_pct != null && it.pre_pct !== '';
+    return `<tr><td class="c">${i + 1}</td><td><b>${esc(M[it.metal] ? M[it.metal].label : it.metal)} · ${esc(it.kind || '')}</b></td>
       ${hasPre ? `<td class="r">${lump ? gram(it.pre_weight) : '–'}</td>` : ''}<td class="r"><b>${gram(it.weight)}</b></td>${hasPre ? `<td class="r">${lump ? pc(it.pre_pct) : '–'}</td>` : ''}<td class="r"><b>${pc(it.pct)}</b></td>
       <td class="r">${money(it.price_per_g)}</td><td class="r"><b>${money(it.amount)}</b></td></tr>`; };
   return `<section class="a4${meltConsent(b) ? ' dense' : ''}">
@@ -1426,6 +1465,7 @@ function receiptA4(b, staff, copyLabel) {
       <table class="meta"><tr><td>เลขที่</td><td><b>${esc(b.bill_no)}</b></td></tr><tr><td>วันที่</td><td>${esc(thDateTime(b.created_at))}</td></tr>${b.job_no ? `<tr><td>งาน</td><td>${esc(b.job_no)}</td></tr>` : ''}<tr><td>ผู้รับซื้อ</td><td>${esc(who)}</td></tr></table></div>
     <table class="it"><thead>${hasPre ? `<tr><th rowspan="2">#</th><th rowspan="2" class="l">รายการ</th><th colspan="2">น้ำหนัก (กรัม)</th><th colspan="2">${gold ? '% ทอง' : '%'}</th><th rowspan="2">บาท/กรัม</th><th rowspan="2">เป็นเงิน (บาท)</th></tr><tr><th>ก่อนหลอม</th><th>หลังหลอม</th><th>ก่อนหลอม</th><th>หลังหลอม</th></tr>`
       : `<tr><th>#</th><th class="l">รายการ</th><th>น้ำหนัก (กรัม)</th><th>${gold ? '% ทอง' : '%'}</th><th>บาท/กรัม</th><th>เป็นเงิน (บาท)</th></tr>`}</thead><tbody>${b.items.map(row).join('')}</tbody></table>
+    ${b.items.map((it, i) => xrayBlock(b, it, i)).join('')}
     <div class="sum"><div><p>น้ำหนักรวม <b>${gram(b.items.reduce((t, i) => t + num(i.weight), 0))} กรัม</b></p>${b.pay_cash ? `<p>รับเงินสด <b>${money(b.pay_cash)}</b> บาท</p>` : ''}${b.pay_transfer ? `<p>รับโอน <b>${money(b.pay_transfer)}</b> บาท</p>${b.pay_bank ? `<p>โอนเข้า ${esc(b.pay_bank)}</p>` : ''}` : ''}${b.note ? `<p>หมายเหตุ: ${esc(b.note)}</p>` : ''}</div>
       <div class="tt"><span>รวมเงินที่จ่ายลูกค้า</span><b>${money(b.total, 2)}</b><i>(${bahtText(b.total)})</i></div></div>
     ${consentBlock(b)}${meltConsent(b) ? '<h3 class="cs-two">2. ยินยอมขาย <span>เซ็นหลังหลอมและตกลงราคา</span></h3>' : ''}${rc.consent ? `<p class="cons">${esc(rc.consent)}</p>` : ''}
@@ -1946,7 +1986,7 @@ function billDetail(b) {
   $('#reprint').onclick = async (ev) => { if (sigLoad) { busy(ev.target, true); await sigLoad; busy(ev.target, false); } printReceipt(b, staff); };
   if (b.synced && !b.localOnly && !(b.signature && b.staff_signature) && S.online && S.session.token) {
     sigLoad = api('get_bill_signature', { p_token: S.session.token, p_id: b.id }).then(r => {
-      if (!r || !(r.signature || r.staff_signature || r.consent)) return; if (r.consent && r.consent.melt) { b.consent = r.consent; const cb = $('#csBill'); if (cb) cb.hidden = false; } Object.assign(b, { signature: r.signature, signed_at: r.signed_at, staff_signature: r.staff_signature, staff_signed_at: r.staff_signed_at });
+      if (!r || !(r.signature || r.staff_signature || r.consent || r.photos)) return; if (r.photos) b.photos = r.photos; if (r.consent && r.consent.melt) { b.consent = r.consent; const cb = $('#csBill'); if (cb) cb.hidden = false; } Object.assign(b, { signature: r.signature, signed_at: r.signed_at, staff_signature: r.staff_signature, staff_signed_at: r.staff_signed_at });
       const pv = $('#a4v'); if (pv && pv === fit.el) { pv.innerHTML = receiptA4(b, staff, ''); fit(); }
     }).catch(() => {});
   }
