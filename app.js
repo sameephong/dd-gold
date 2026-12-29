@@ -4,7 +4,7 @@
 'use strict';
 const CFG = window.DD_CONFIG || {};
 const DEMO = !CFG.SUPABASE_URL;
-const APP_VERSION = '1.19.0';
+const APP_VERSION = '1.20.0';
 
 // ---------------------------------------------------------------- utils
 const $ = (s, el = document) => el.querySelector(s);
@@ -595,7 +595,8 @@ function renderBuy() {
       ${B.items.some(i => i.destination === 'lump') ? '<div class="banner info" style="display:block">ราคาเบื้องต้นยังไม่ใช่ราคาจริง — ของที่ "หลอมก่อนซื้อ" คิดราคาจริงจากน้ำหนักและ % หลังหลอม</div>' : ''}
       <label>หมายเหตุ<input id="note" value="${esc(B.note)}" placeholder="ไม่บังคับ"></label>
       <div class="row"><button class="btn ghost grow" id="jbQuote" ${B.items.length ? '' : 'disabled'}>🖨 ใบตีราคา</button><button class="btn ghost grow danger-t" id="jbDecline" ${B.isNew && !B.items.length ? 'disabled' : ''}>✕ ลูกค้าไม่ขาย</button></div>
-      <button class="btn gold block xl" id="jbAgree" ${c && B.items.length ? '' : 'disabled'}>${B.items.some(i => i.destination === 'lump') ? '✓ ลูกค้าตกลง → ส่งหลอม' : '✓ ลูกค้าตกลง → ไปขั้นราคา'}</button>
+      ${B.items.length && c ? `<button class="btn ghost block" id="jbFile" style="margin-bottom:8px">${consentOk(B, 'file') ? '✓ ลูกค้ายินยอมให้ฝนแล้ว · ดูใบ' : '✍️ ต้องฝนเปิดผิวก่อนตีราคา → ให้ลูกค้าเซ็นยินยอม'}</button>` : ''}
+      <button class="btn gold block xl" id="jbAgree" ${c && B.items.length ? '' : 'disabled'}>${B.items.some(i => i.destination === 'lump') ? '✓ ลูกค้าตกลง → เซ็นยินยอมหลอม' : '✓ ลูกค้าตกลง → ไปขั้นราคา'}</button>
       <button class="btn ghost block" id="jbSave" ${c ? '' : 'disabled'}>💾 พักงานไว้ก่อน (กลับกระดาน)</button>
       ${!c ? '<p class="muted sm center-t">ยังไม่มีผู้ขาย</p>' : !B.items.length ? '<p class="muted sm center-t">ยังไม่มีรายการ</p>' : ''}
     </section>
@@ -644,9 +645,11 @@ function bindBuy() {
   bindJobHead();
   $('#jbQuote').onclick = () => printQuote(B);
   $('#jbDecline').onclick = () => declineJob(B);
+  const cf = $('#jbFile'); if (cf) cf.onclick = async () => { if (B.consent && consentOk(B, 'file')) return consentView(B, 'file'); if (await askConsent(B, 'file')) { await saveJob(B, 'consent_file'); renderBuy(); } };
   $('#jbSave').onclick = async () => { await saveJob(B, B.isNew ? 'new' : ''); S.buyView = 'board'; renderBuy(); };
   $('#jbAgree').onclick = async () => {
     const melt = B.items.some(i => i.destination === 'lump');
+    if (melt && !consentOk(B, 'melt') && !(await askConsent(B, 'melt'))) return;
     B.status = melt ? 'melting' : 'priced';
     if (!melt) B.items.forEach(it => { it.final = true; });
     await saveJob(B, melt ? 'agree_melt' : 'agree');
@@ -905,11 +908,11 @@ function jobToServer(B, logStatus) {
   const est = B.items.reduce((t, i) => t + num(i.pre_amount != null ? i.pre_amount : i.amount), 0);
   return { id: B.id, job_no: B.job_no, status: B.status, customer: B.customer, est_total: est, final_total: ['priced', 'done'].includes(B.status) ? buyTotalOf(B) : null,
     fee: num(B.fee), created_at: B.created_at, updated_at: B.updated_at, log_status: logStatus || '',
-    data: { ret_sign: B.ret_sign || undefined, items: B.items, cash: B.cash, note: B.note, bank: B.bank, melt_note: B.melt_note || '', measured_at: B.measured_at || null } };
+    data: { ret_sign: B.ret_sign || undefined, consent: B.consent || undefined, items: B.items, cash: B.cash, note: B.note, bank: B.bank, melt_note: B.melt_note || '', measured_at: B.measured_at || null } };
 }
 function jobFromServer(j) {
   const d = j.data || {};
-  return { ret_sign: d.ret_sign || null, id: j.id, job_no: j.job_no, status: j.status, customer: j.customer, items: d.items || [], cash: d.cash == null ? null : d.cash, note: d.note || '', bank: d.bank || '',
+  return { ret_sign: d.ret_sign || null, consent: d.consent || null, id: j.id, job_no: j.job_no, status: j.status, customer: j.customer, items: d.items || [], cash: d.cash == null ? null : d.cash, note: d.note || '', bank: d.bank || '',
     melt_note: d.melt_note || '', measured_at: d.measured_at || null, fee: num(j.fee), created_at: j.created_at, updated_at: j.updated_at, bill_no: j.bill_no,
     updated_by: j.updated_by, created_by: j.created_by, entry: newEntry() };
 }
@@ -1008,7 +1011,8 @@ function renderJobStage() {
     body = `<div class="card"><div class="card-h"><h2>🔥 กำลังหลอม</h2></div>
       ${lumps.map(it => `<div class="item"><div><b>${esc((M[it.metal] || {}).label)} ${esc(it.kind || '')}</b><br><span class="muted sm">ก่อนหลอม ${gram(it.pre_weight)} ก. · ${esc(it.pre_pct)}% · เบื้องต้น ${money(it.pre_amount)}</span></div></div>`).join('')}
       ${others.length ? `<p class="muted sm">ไม่ต้องหลอม: ${others.map(i => esc(i.kind) + ' ' + gram(i.weight) + ' ก.').join(', ')}</p>` : ''}
-      <button class="btn gold block xl" id="jbMelted">หลอมเสร็จแล้ว → ชั่ง/วัด % ใหม่</button>
+      ${consentOk(B, 'melt') ? `<div class="banner ok">✓ ลูกค้าเซ็นยินยอมให้ฝน/หลอมแล้ว ${esc(thTime(B.consent.melt.at))} <button class="btn ghost sm" id="jbCView">ดู / พิมพ์ใบยินยอม</button></div>` : '<div class="banner warn">⛔ ยังไม่มีลายเซ็นยินยอม — ห้ามเริ่มหลอม <button class="btn sm" id="jbCSign">ให้ลูกค้าเซ็นยินยอม</button></div>'}
+      <button class="btn gold block xl" id="jbMelted" ${consentOk(B, 'melt') ? '' : 'disabled'}>หลอมเสร็จแล้ว → ชั่ง/วัด % ใหม่</button>
       <div class="row"><button class="btn ghost grow" id="jbQuote">🖨 ใบตีราคา</button><button class="btn ghost grow danger-t" id="jbDecline">✕ ลูกค้ายกเลิก (ยังไม่หลอม)</button></div></div>`;
   } else if (B.status === 'melted') {
     body = `<div class="card"><div class="card-h"><h2>⚖ ผลหลังหลอม</h2><span class="muted sm">ชั่ง + วัด % ก้อนที่หลอม</span></div>
@@ -1045,6 +1049,8 @@ function renderJobStage() {
   bindJobHead();
   const on = (id, f) => { const el = $('#' + id); if (el) el.onclick = f; };
   on('jbQuote', () => printQuote(B));
+  on('jbCView', () => consentView(B, 'melt'));
+  on('jbCSign', async () => { if (await askConsent(B, 'melt')) { await saveJob(B, 'consent_melt'); renderBuy(); } });
   on('jbDecline', () => declineJob(B));
   on('jbReturn', () => returnJob(B));
   on('jbSlip', () => printReturnSlip(B));
@@ -1096,6 +1102,71 @@ function customerCompare(B) {
   document.body.appendChild(w); $('#rvClose').onclick = () => w.remove();
 }
 // จอเต็มให้ลูกค้าตรวจก่อนเซ็น
+// ---------------------------------------------------------------- ลูกค้าเซ็นยินยอมก่อนฝน / ก่อนหลอม
+// B.consent = { file, melt } · แต่ละใบเก็บเงื่อนไข รายการ ราคาเบื้องต้น และลายเซ็น ณ ตอนเซ็น
+const CONSENT_TITLE = { file: 'ใบยินยอมให้ฝนเปิดผิว', melt: 'ใบยินยอมให้ฝนเปิดผิวและหลอม' };
+const CONSENT_FILE = 'ข้าพเจ้ายินยอมให้ร้านฝน/ขูดเปิดผิวชิ้นงานเพื่อตรวจเนื้อโลหะ และรับทราบว่าจะมีรอยถาวรบนชิ้นงาน';
+const consentTerms = (kind, fee) => kind === 'file' ? ['ทรัพย์สินตามรายการนี้เป็นของข้าพเจ้าโดยชอบด้วยกฎหมาย', CONSENT_FILE] : [
+  'ทรัพย์สินตามรายการนี้เป็นของข้าพเจ้าโดยชอบด้วยกฎหมาย', CONSENT_FILE,
+  'ข้าพเจ้ายินยอมให้ร้านหลอมชิ้นงาน และรับทราบว่าหลอมแล้วจะกลายเป็นก้อน ไม่สามารถทำกลับเป็นรูปเดิมได้',
+  'น้ำหนักและเปอร์เซ็นต์หลังหลอมอาจลดลง ราคาก่อนหลอมเป็นราคาเบื้องต้น ราคาจริงคิดจากผลหลังหลอม',
+  'พลอย เพชร หรือส่วนที่ต้องการเก็บไว้ ข้าพเจ้าแจ้งให้ถอดออกก่อนหลอมแล้ว',
+  `หลังหลอม ถ้าข้าพเจ้าไม่ตกลงขาย จะรับคืนเป็นก้อนทองตามน้ำหนักจริงหลังหลอม และจ่ายค่าหลอม ${money(fee)} บาท`];
+const consentItems = (B) => B.items.filter(i => i.destination === 'lump').map(i => ({ metal: i.metal, kind: i.kind || '', weight: num(i.pre_weight || i.weight), pct: num(i.pre_pct || i.pct), amount: num(i.pre_amount != null ? i.pre_amount : i.amount) }));
+// รายการที่จะหลอมต้องตรงกับที่ลูกค้าเซ็นไว้ ถ้าแก้น้ำหนัก/%/ราคาต้องเซ็นใหม่ · ใบฝนดูแค่ชิ้นงาน เพราะ % เปลี่ยนได้หลังฝน
+function consentOk(B, kind) {
+  const c = B.consent && B.consent[kind]; if (!c || !c.img) return false;
+  const k = (l) => JSON.stringify(l.map(i => kind === 'melt' ? [i.metal, i.kind, i.weight, i.pct, i.amount] : [i.metal, i.kind]));
+  return k(c.items) === k(kind === 'melt' ? consentItems(B) : fileItems(B)) && c.id_card === ((B.customer || {}).id_card || '');
+}
+const fileItems = (B) => B.items.map(i => ({ metal: i.metal, kind: i.kind || '', weight: num(i.pre_weight || i.weight), pct: num(i.pre_pct || i.pct), amount: num(i.pre_amount != null ? i.pre_amount : i.amount) }));
+function askConsent(B, kind) {
+  if (!B.customer) { toast('อ่านบัตรลูกค้าก่อน', 'err'); return Promise.resolve(false); }
+  if (!B.items.length) { toast('ใส่รายการก่อน', 'err'); return Promise.resolve(false); }
+  const items = kind === 'melt' ? consentItems(B) : fileItems(B), fee = returnFee(), terms = consentTerms(kind, fee), M = metals(), est = items.reduce((t, i) => t + i.amount, 0);
+  return new Promise(res => {
+    const w = document.createElement('div'); w.className = 'sigpad review'; w.id = 'consent';
+    w.innerHTML = `<div class="sp-top"><span>${CONSENT_TITLE[kind]}</span><b>${esc(B.customer.name)}</b>${kind === 'melt' ? `<span class="sp-amt">เบื้องต้น ${money(est)} ฿</span>` : ''}</div>
+      <div class="rv-body"><table class="cmp big"><thead><tr><th>ชิ้นงาน</th><th>น้ำหนัก</th><th>%</th>${kind === 'melt' ? '<th>ราคาเบื้องต้น</th>' : ''}</tr></thead><tbody>
+        ${items.map(i => `<tr><td>${esc((M[i.metal] || {}).label || i.metal)} ${esc(i.kind)}</td><td>${gram(i.weight)} ก.</td><td>${i.pct}%</td>${kind === 'melt' ? `<td>${money(i.amount)}</td>` : ''}</tr>`).join('')}</tbody></table>
+        <ol class="cs-terms">${terms.map(t => `<li>${esc(t)}</li>`).join('')}</ol>
+        <label class="chk-row cs-chk"><input type="checkbox" data-cs> ยินยอมให้<b>ฝนเปิดผิว</b></label>
+        ${kind === 'melt' ? '<label class="chk-row cs-chk"><input type="checkbox" data-cs> ยินยอมให้<b>หลอม</b> และเข้าใจว่าหลอมแล้วเปลี่ยนกลับไม่ได้</label>' : ''}</div>
+      <div class="sp-bar"><button class="btn ghost" id="csNo">ลูกค้ายังไม่ยินยอม</button><button class="btn gold grow" id="csOk" disabled>✍️ อ่านแล้ว เซ็นยินยอม</button></div>`;
+    document.body.appendChild(w); const q = (x) => w.querySelector(x), ck = [...w.querySelectorAll('[data-cs]')];
+    ck.forEach(c => c.onchange = () => { q('#csOk').disabled = !ck.every(x => x.checked); });
+    q('#csNo').onclick = () => { w.remove(); res(false); };
+    q('#csOk').onclick = () => { const o = { customer: B.customer };
+      signaturePad(async () => {
+        const sg = await staffSign(me().code, { doc: CONSENT_TITLE[kind], desc: `ลูกค้า: ${B.customer.name}` });
+        if (!sg) return toast('ยังไม่ได้บันทึกใบยินยอม — ให้เซ็นใหม่', 'warn');
+        if (!B.job_no) B.job_no = nextJobNo();
+        B.consent = { ...(B.consent || {}), [kind]: { at: o.signed_at, img: o.signature, id_card: B.customer.id_card || '', name: B.customer.name, items, est, fee, terms, staff_code: me().code, staff_name: staffFull(me().code) || me().nickname, staff_img: sg.img, staff_at: sg.at } };
+        w.remove(); toast('บันทึกใบยินยอมแล้ว'); res(true);
+      }, { obj: o, title: CONSENT_TITLE[kind], desc: items.map(i => `${i.kind} ${gram(i.weight)} ก.`).join(' · '), amount: null }); };
+  });
+}
+function consentA4(x, kind, jobNo) {
+  const shop = S.settings.shop || {}, M = metals();
+  return `<section class="a4"><header>${shop.logo ? `<img src="${shop.logo}" alt="">` : ''}<div class="s"><h1>${esc(shop.name || '')}</h1><p>${[shop.name2, shop.branch].filter(Boolean).map(esc).join(' · ')}</p>${shop.address ? `<p>${esc(shop.address)}</p>` : ''}${shop.phone ? `<p>โทร ${esc(shop.phone)}</p>` : ''}</div><div class="n"><h2 class="cs-h">${kind === 'melt' ? 'ใบยินยอม<br>ให้ฝนเปิดผิวและหลอม' : 'ใบยินยอม<br>ให้ฝนเปิดผิว'}</h2></div></header>
+    <div class="info"><div><h3>เจ้าของทรัพย์สิน</h3><p class="nm">${esc(x.name)}</p><p>เลขบัตรประชาชน ${esc(fmtId(x.id_card))}</p></div><table class="meta"><tr><td>งาน</td><td><b>${esc(jobNo || '')}</b></td></tr><tr><td>เซ็นเมื่อ</td><td>${esc(thDateTime(x.at))}</td></tr><tr><td>ผู้รับเรื่อง</td><td>${esc(x.staff_name || '')}</td></tr></table></div>
+    <table class="it"><thead><tr><th>#</th><th class="l">รายการ</th><th>น้ำหนัก (กรัม)</th><th>%</th>${kind === 'melt' ? '<th>ราคาเบื้องต้น (บาท)</th>' : ''}</tr></thead><tbody>${x.items.map((i, n) => `<tr><td class="c">${n + 1}</td><td><b>${esc((M[i.metal] || {}).label || i.metal)} · ${esc(i.kind)}</b></td><td class="r">${gram(i.weight)}</td><td class="r">${num(i.pct).toFixed(2)}</td>${kind === 'melt' ? `<td class="r">${money(i.amount)}</td>` : ''}</tr>`).join('')}</tbody></table>
+    <ol class="cs-terms">${x.terms.map(t => `<li>${esc(t)}</li>`).join('')}</ol>
+    <p class="cs-yes">☑ ยินยอมให้ฝนเปิดผิว${kind === 'melt' ? ' &nbsp; ☑ ยินยอมให้หลอม' : ''} — ลูกค้าเซ็น<b>ก่อน</b>เริ่มดำเนินการ</p>
+    <div class="sg"><div><div class="im${isFinger(x.img) ? ' fp' : ''}"><img src="${x.img}" alt=""></div><hr><b>(${esc(x.name)})</b><span>ผู้ให้ความยินยอม · ${sigWord(x.img)} ${esc(thTime(x.at))}</span></div>
+      <div><div class="im">${x.staff_img ? `<img src="${x.staff_img}" alt="">` : ''}</div><hr><b>(${esc(x.staff_name || '')})</b><span>ผู้รับเรื่อง${x.staff_at ? ` · ยืนยันเซ็น ${esc(thTime(x.staff_at))}` : ''}</span></div></div></section>`;
+}
+function consentView(B, kind) {
+  const x = B.consent[kind];
+  modal(`<div class="a4-view" id="a4v">${consentA4(x, kind, B.job_no)}</div><div class="row end"><button class="btn ghost" onclick="closeModal()">ปิด</button><button class="btn" id="csPrint">พิมพ์ (A4)</button></div>`, { wide: true });
+  $('#modal .modal').classList.add('a4m'); a4Fit($('#a4v'));
+  $('#csPrint').onclick = () => { const t0 = document.title; document.title = `${B.job_no || ''} ใบยินยอม ${x.name}`.trim(); window.addEventListener('afterprint', () => { document.title = t0; }, { once: true }); $('#print').innerHTML = consentA4(x, kind, B.job_no); setTimeout(() => window.print(), 150); };
+}
+// ใบรับซื้อใบเดียว 2 จุดเซ็น: 1 ยินยอมฝน/หลอม (เซ็นก่อนหลอม) · 2 ยินยอมขาย (เซ็นหลังหลอม)
+const meltConsent = (b) => { const x = b.consent && b.consent.melt; return x && x.img ? x : null; };
+const consentBlock = (b) => { const x = meltConsent(b); if (!x) return '';
+  return `<div class="cs-one"><div class="cs-t"><h3>1. ยินยอมให้ฝนเปิดผิวและหลอม <span>เซ็นก่อนหลอม</span></h3><p>ราคาเบื้องต้นก่อนหลอม ${money(x.est)} บาท (${x.items.map(i => `${esc(i.kind)} ${gram(i.weight)} ก. ${num(i.pct).toFixed(2)}%`).join(', ')})</p><ul>${x.terms.slice(1).map(t => `<li>${esc(t)}</li>`).join('')}</ul></div>
+    <div class="cs-s"><div class="im${isFinger(x.img) ? ' fp' : ''}"><img src="${x.img}" alt=""></div><hr><b>(${esc(x.name)})</b><span>ผู้ยินยอมให้หลอม<br>${sigWord(x.img)} ${esc(thDateTime(x.at))}</span></div></div>`; };
 function reviewOverlay(B) {
   const t = buyTotalOf(B), cash = B.cash == null ? t : Math.min(num(B.cash), t), tr = t - cash, M = metals(), rc = S.settings.receipt || {};
   const w = document.createElement('div'); w.className = 'sigpad review'; w.id = 'review';
@@ -1163,7 +1234,7 @@ function printReturnSlip(B) {
     <div class="r-b">ลูกค้า: ${esc(c.name || '')}</div><div class="r-s">เลขบัตร ${esc(fmtId(c.id_card))}</div><div class="r-hr"></div>
     ${B.items.map((it, i) => `<div>${i + 1}. ${esc((M[it.metal] || {}).label || it.metal)} ${esc(it.kind || '')}</div><div class="r-row r-s"><span>ก่อนหลอม ${gram(it.pre_weight || it.weight)} ก. · ${esc(it.pre_pct || it.pct)}%</span></div>${it.measured ? `<div class="r-row r-s"><span>หลังหลอม ${gram(it.weight)} ก. · ${esc(it.pct)}%</span></div>` : ''}`).join('')}
     <div class="r-hr"></div><div class="r-row r-b"><span>ค่าหลอม</span><span>${money(B.fee)} บาท</span></div>
-    <div class="r-s r-j">ลูกค้าได้รับก้อนทองคืนครบถ้วนแล้ว</div>
+    ${B.consent && B.consent.melt ? `<div class="r-s r-j">ลูกค้าเซ็นยินยอมให้หลอมเมื่อ ${esc(thDateTime(B.consent.melt.at))}</div>` : ''}<div class="r-s r-j">ลูกค้าได้รับก้อนทองคืนครบถ้วนแล้ว</div>
     <div class="r-sign"><span>ลงชื่อ</span><i></i><span>ผู้รับคืน</span></div><div class="r-c r-s">(${esc(c.name || '')})</div>
     ${staffSignHtml(B.ret_sign && B.ret_sign.img, (B.ret_sign && B.ret_sign.name) || staffFull(me().code) || me().nickname, 'ผู้คืน')}`, `${B.job_no} คืนก้อนทอง ${c.name || ''}`.trim());
 }
@@ -1265,6 +1336,7 @@ async function saveBill(staffCode, sg) {
     items: B.items, total, pay_cash: cash, pay_transfer: total - cash, note: B.note || null,
     signature: B.signature || null, signed_at: B.signed_at || null, staff_name: staffFull(staffCode) || null,
     staff_signature: sg ? sg.img : null, staff_signed_at: sg ? sg.at : null,
+    consent: B.consent || null,
     job_id: B.job_no ? B.id : null, job_no: B.job_no || null, pay_bank: total - cash > 0 ? (B.bank || null) : null
   };
   const rec = { id: B.id, bill_no: payload.bill_no, created_at: created, synced: false, payload };
@@ -1314,6 +1386,7 @@ function receiptHtml(b, staff, copyLabel) {
     ${b.pay_transfer ? `<div class="r-row"><span>รับโอน</span><span>${money(b.pay_transfer)}</span></div>${b.pay_bank ? `<div class="r-s">โอนเข้า ${esc(b.pay_bank)}</div>` : ''}` : ''}
     ${b.note ? `<div class="r-s">หมายเหตุ: ${esc(b.note)}</div>` : ''}
     <div class="r-hr"></div>
+    ${meltConsent(b) ? `<div class="r-b">1. ยินยอมให้ฝน/หลอม (ก่อนหลอม)</div><div class="r-sigimg${isFinger(b.consent.melt.img) ? ' fp' : ''}"><img src="${b.consent.melt.img}" alt=""></div><div class="r-sign r-signed"><span>ลงชื่อ</span><i></i><span>ลูกค้า</span></div><div class="r-c r-s">${esc(thDateTime(b.consent.melt.at))}</div><div class="r-hr"></div><div class="r-b">2. ยินยอมขาย (หลังหลอม)</div>` : ''}
     <div class="r-s r-j">${esc(rc.consent || '')}</div>
     ${b.signature ? `<div class="r-sigimg${isFinger(b.signature) ? ' fp' : ''}"><img src="${b.signature}" alt=""></div>` : ''}
     <div class="r-sign${b.signature ? ' r-signed' : ''}"><span>ลงชื่อ</span><i></i><span>ผู้ขาย</span></div>
@@ -1342,10 +1415,10 @@ function receiptA4(b, staff, copyLabel) {
   const shop = S.settings.shop || {}, rc = S.settings.receipt || {}, M = metals(), c = b.customer || {}, who = buyerName(b, staff);
   const hasPre = b.items.some(i => i.pre_pct != null && i.pre_pct !== ''), pc = (v) => v == null || v === '' ? '–' : num(v).toFixed(2), gold = b.items.every(i => ['gold', 'nak'].includes(i.metal));
   const row = (it, i) => { const lump = it.pre_pct != null && it.pre_pct !== '', x = it.xrf_post || (lump ? null : it.xrf);
-    return `<tr><td class="c">${i + 1}</td><td><b>${esc(M[it.metal] ? M[it.metal].label : it.metal)} · ${esc(it.kind || '')}</b>${x && x.els ? `<small>ผล X-ray: ${Object.entries(x.els).sort((p, q) => q[1] - p[1]).slice(0, 6).map(([k, v]) => `<span>${esc(k)} ${num(v).toFixed(2)}%</span>`).join(' · ')}</small>` : ''}</td>
+    return `<tr><td class="c">${i + 1}</td><td><b>${esc(M[it.metal] ? M[it.metal].label : it.metal)} · ${esc(it.kind || '')}</b>${x && x.els ? `<small>ผล X-ray: ${Object.entries(x.els).filter(e => num(e[1]) > 0).sort((p, q) => q[1] - p[1]).map(([k, v]) => `<span>${esc(k)} ${num(v).toFixed(2)}%</span>`).join(' · ')}</small>` : ''}</td>
       ${hasPre ? `<td class="r">${lump ? gram(it.pre_weight) : '–'}</td>` : ''}<td class="r"><b>${gram(it.weight)}</b></td>${hasPre ? `<td class="r">${lump ? pc(it.pre_pct) : '–'}</td>` : ''}<td class="r"><b>${pc(it.pct)}</b></td>
       <td class="r">${money(it.price_per_g)}</td><td class="r"><b>${money(it.amount)}</b></td></tr>`; };
-  return `<section class="a4">
+  return `<section class="a4${meltConsent(b) ? ' dense' : ''}">
     <header>${shop.logo ? `<img src="${shop.logo}" alt="">` : ''}<div class="s"><h1>${esc(shop.name || '')}</h1><p>${[shop.name2, shop.branch].filter(Boolean).map(esc).join(' · ')}</p>${shop.address ? `<p>${esc(shop.address)}</p>` : ''}${shop.phone || shop.line ? `<p>${[shop.phone && 'โทร ' + shop.phone, shop.line && 'LINE ' + shop.line].filter(Boolean).map(esc).join(' · ')}</p>` : ''}</div>
       <div class="n"><h2>ใบรับซื้อ</h2>${copyLabel ? `<span class="cp">${esc(copyLabel)}</span>` : ''}</div></header>
     ${b.status === 'void' ? '<div class="void">*** ยกเลิกแล้ว ***</div>' : ''}
@@ -1355,8 +1428,8 @@ function receiptA4(b, staff, copyLabel) {
       : `<tr><th>#</th><th class="l">รายการ</th><th>น้ำหนัก (กรัม)</th><th>${gold ? '% ทอง' : '%'}</th><th>บาท/กรัม</th><th>เป็นเงิน (บาท)</th></tr>`}</thead><tbody>${b.items.map(row).join('')}</tbody></table>
     <div class="sum"><div><p>น้ำหนักรวม <b>${gram(b.items.reduce((t, i) => t + num(i.weight), 0))} กรัม</b></p>${b.pay_cash ? `<p>รับเงินสด <b>${money(b.pay_cash)}</b> บาท</p>` : ''}${b.pay_transfer ? `<p>รับโอน <b>${money(b.pay_transfer)}</b> บาท</p>${b.pay_bank ? `<p>โอนเข้า ${esc(b.pay_bank)}</p>` : ''}` : ''}${b.note ? `<p>หมายเหตุ: ${esc(b.note)}</p>` : ''}</div>
       <div class="tt"><span>รวมเงินที่จ่ายลูกค้า</span><b>${money(b.total, 2)}</b><i>(${bahtText(b.total)})</i></div></div>
-    ${rc.consent ? `<p class="cons">${esc(rc.consent)}</p>` : ''}
-    <div class="sg"><div><div class="im${isFinger(b.signature) ? ' fp' : ''}">${b.signature ? `<img src="${b.signature}" alt="">` : ''}</div><hr><b>(${esc(c.name)})</b><span>ผู้ขาย${b.signature && b.signed_at ? ` · ${sigWord(b.signature)} ${esc(thTime(b.signed_at))}` : ''}</span></div>
+    ${consentBlock(b)}${meltConsent(b) ? '<h3 class="cs-two">2. ยินยอมขาย <span>เซ็นหลังหลอมและตกลงราคา</span></h3>' : ''}${rc.consent ? `<p class="cons">${esc(rc.consent)}</p>` : ''}
+    <div class="sg${meltConsent(b) ? ' two' : ''}"><div><div class="im${isFinger(b.signature) ? ' fp' : ''}">${b.signature ? `<img src="${b.signature}" alt="">` : ''}</div><hr><b>(${esc(c.name)})</b><span>ผู้ขาย${b.signature && b.signed_at ? ` · ${sigWord(b.signature)} ${esc(thTime(b.signed_at))}` : ''}</span></div>
       <div><div class="im">${staffSig(b) ? `<img src="${staffSig(b)}" alt="">` : ''}</div><hr><b>(${esc(who)})</b><span>ผู้รับซื้อ${staffSig(b) && b.staff_signed_at ? ` · ยืนยันเซ็น ${esc(thTime(b.staff_signed_at))}` : ''}</span></div></div>
     <footer>${esc(shop.footer || '')}</footer></section>`;
 }
@@ -1444,7 +1517,9 @@ async function receiptCanvas(b, staff, copyLabel) {
   if (b.pay_cash) LR('รับเงินสด', money(b.pay_cash));
   if (b.pay_transfer) { LR('รับโอน', money(b.pay_transfer)); T(b.pay_bank ? 'โอนเข้า ' + b.pay_bank : '', { s: 18, wrap: 1 }); }
   if (b.note) T('หมายเหตุ: ' + b.note, { s: 18, wrap: 1 });
-  HR(); T(rc.consent, { s: 18, wrap: 1 });
+  const mc = meltConsent(b), mcIm = mc ? await imgLoad(mc.img) : null;
+  if (mc) { HR(); T('1. ยินยอมให้ฝน/หลอม (ก่อนหลอม)', { b: 1, s: 20 }); if (mcIm) { const fp = isFinger(mc.img); SP(6); ops.push({ k: 'img', im: mcIm, w: fp ? 200 : 230, maxh: fp ? 230 : 90 }); SP(fp ? 4 : -26); } ops.push({ k: 'sign', a: 'ลงชื่อ', r: 'ลูกค้า' }); T(thDateTime(mc.at), { s: 18, c: 1 }); }
+  HR(); if (mc) T('2. ยินยอมขาย (หลังหลอม)', { b: 1, s: 20 }); T(rc.consent, { s: 18, wrap: 1 });
   if (sig && sig.naturalWidth === FP_W && sig.naturalHeight === FP_H) { SP(10); ops.push({ k: 'img', im: sig, w: 200, maxh: 230 }); SP(4); } else if (sig) { SP(10); ops.push({ k: 'img', im: sig, w: 230, maxh: 90 }); SP(-26); } else SP(34);
   ops.push({ k: 'sign', a: 'ลงชื่อ', r: 'ผู้ขาย' });
   T('(' + (c.name || '') + ')', { s: 18, c: 1, wrap: 1 }); if (b.signature && b.signed_at) T(sigWord(b.signature) + ' ' + thTime(b.signed_at), { s: 18, c: 1 });
@@ -1502,7 +1577,7 @@ async function slipOps(kind, B) {
     B.items.forEach((it, i) => { T((i + 1) + '. ' + ((M[it.metal] || {}).label || it.metal) + ' ' + (it.kind || ''), { b: 1, wrap: 1 });
       LR('ก่อนหลอม', gram(it.pre_weight || it.weight) + ' ก. · ' + (it.pre_pct || it.pct) + '%', { s: 20 });
       if (it.measured) LR('หลังหลอม', gram(it.weight) + ' ก. · ' + it.pct + '%', { s: 20 }); });
-    HR(); LR('ค่าหลอม', money(B.fee) + ' บาท', { b: 1 }); T('ลูกค้าได้รับก้อนทองคืนครบถ้วนแล้ว', { s: 18, wrap: 1 });
+    HR(); LR('ค่าหลอม', money(B.fee) + ' บาท', { b: 1 }); if (B.consent && B.consent.melt) T('ลูกค้าเซ็นยินยอมให้หลอมเมื่อ ' + thDateTime(B.consent.melt.at), { s: 18, wrap: 1 }); T('ลูกค้าได้รับก้อนทองคืนครบถ้วนแล้ว', { s: 18, wrap: 1 });
     SP(34); ops.push({ k: 'sign', a: 'ลงชื่อ', r: 'ผู้รับคืน' }); T('(' + (c.name || '') + ')', { s: 18, c: 1 });
     staffSignOps(ops, B.ret_sign && B.ret_sign.img ? await imgLoad(B.ret_sign.img) : null, (B.ret_sign && B.ret_sign.name) || staffFull(me().code) || me().nickname, 'ผู้คืน');
   }
@@ -1863,13 +1938,15 @@ function billDetail(b) {
     ${!b.synced && b.status !== 'void' ? '<p class="muted sm">บิลยังไม่ถูกส่งขึ้นระบบ — ยกเลิกได้หลังส่งแล้ว</p>' : ''}
     <div class="row end"><button class="btn ghost" onclick="closeModal()">ปิด</button>
     ${can ? '<button class="btn danger" id="voidBtn">ยกเลิกบิล</button>' : ''}
+    <button class="btn ghost" id="csBill" ${b.consent && b.consent.melt ? '' : 'hidden'}>ใบยินยอมหลอม</button>
     <button class="btn" id="reprint">พิมพ์ซ้ำ</button></div>`, { wide: true });
+  $('#csBill').onclick = () => consentView(b, 'melt');
   $('#modal .modal').classList.add('a4m'); const fit = a4Fit($('#a4v'));
   let sigLoad = null;
   $('#reprint').onclick = async (ev) => { if (sigLoad) { busy(ev.target, true); await sigLoad; busy(ev.target, false); } printReceipt(b, staff); };
   if (b.synced && !b.localOnly && !(b.signature && b.staff_signature) && S.online && S.session.token) {
     sigLoad = api('get_bill_signature', { p_token: S.session.token, p_id: b.id }).then(r => {
-      if (!r || !(r.signature || r.staff_signature)) return; Object.assign(b, { signature: r.signature, signed_at: r.signed_at, staff_signature: r.staff_signature, staff_signed_at: r.staff_signed_at });
+      if (!r || !(r.signature || r.staff_signature || r.consent)) return; if (r.consent && r.consent.melt) { b.consent = r.consent; const cb = $('#csBill'); if (cb) cb.hidden = false; } Object.assign(b, { signature: r.signature, signed_at: r.signed_at, staff_signature: r.staff_signature, staff_signed_at: r.staff_signed_at });
       const pv = $('#a4v'); if (pv && pv === fit.el) { pv.innerHTML = receiptA4(b, staff, ''); fit(); }
     }).catch(() => {});
   }

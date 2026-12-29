@@ -442,3 +442,15 @@ html.pen body *{pointer-events:none!important} html.pen #spc,html.pen #penTest{p
 #sigGate{z-index:60} #staffSign{z-index:70}
 .sg-box{background:#fff;border:1.5px dashed var(--line);border-radius:12px;height:130px;display:flex;align-items:center;justify-content:center;margin:12px 0;padding:10px} .sg-box img{max-width:100%;max-height:100%;object-fit:contain} .sg-box.empty{color:var(--muted)}
 .grid2 .sg-up{display:flex;align-items:center;justify-content:center;cursor:pointer;margin:0} .ss-amt{font-size:22px}
+#staffSign{z-index:90} .btn[hidden]{display:none}
+
+/* v1.20.0 ใบยินยอมก่อนฝน/หลอม */
+.cs-terms{margin:14px 0;padding-left:22px;line-height:1.6} .cs-terms li{margin:4px 0} .cs-chk{font-size:17px;padding:12px 14px;border:1.5px solid var(--line);border-radius:12px;margin:8px 0}
+.a4 .cs-terms{font-size:11pt;margin:6mm 0 4mm;padding-left:7mm} .a4 .cs-terms li{margin:1.4mm 0} .a4 .cs-yes{border:.4mm solid #1E1B16;border-radius:2mm;padding:2.5mm 4mm;font-size:11pt} .a4 .cs-h{font-size:16pt;text-align:right}
+.a4 .cs-one{display:flex;gap:6mm;margin-top:4mm;border:.3mm solid #4B5320;border-radius:2mm;padding:2.5mm 4mm;break-inside:avoid} .a4 .cs-t{flex:1} .a4 .cs-one h3,.a4 .cs-two{font-size:11pt} .a4 .cs-one h3 span,.a4 .cs-two span{font-size:9pt;font-weight:600;color:#fff;background:#4B5320;border-radius:1mm;padding:.3mm 2mm;margin-left:2mm}
+.a4 .cs-one p,.a4 .cs-one ul{font-size:9pt;line-height:1.4;color:#4d473d;margin:.8mm 0 0} .a4 .cs-one ul{padding-left:4.5mm}
+.a4 .cs-s{width:44mm;flex:none;text-align:center;display:flex;flex-direction:column;justify-content:flex-end} .a4 .cs-s .im{height:17mm;min-height:0;display:flex;align-items:flex-end;justify-content:center} .a4 .cs-s .im img{max-height:17mm;max-width:42mm;object-fit:contain} .a4 .cs-s .im.fp,.a4 .cs-s .im.fp img{height:26mm;max-height:26mm} .a4 .cs-s hr{width:100%;border:0;border-top:.3mm dotted #1E1B16;margin:0 0 1mm} .a4 .cs-s b{font-size:9.5pt} .a4 .cs-s span{font-size:8.5pt;color:#6B6458;line-height:1.35}
+.a4 .cs-two{margin-top:4mm} .a4 .cs-two+.cons{margin-top:2mm} .a4 .sg.two{margin-top:4mm}
+.a4.dense{padding-top:11mm;padding-bottom:8mm} .a4.dense .info{margin:4mm 0} .a4.dense .sum{margin-top:3.5mm} .a4.dense .tt{padding:2mm 5mm} .a4.dense footer{margin-top:4mm}
+.a4.dense header{padding-bottom:2.5mm} .a4.dense header p{font-size:9.5pt;line-height:1.35} .a4.dense .info{margin:3mm 0} .a4.dense .it td{padding-top:1.5mm;padding-bottom:1.5mm} .a4.dense .cs-one{margin-top:3mm;padding:2mm 3.5mm;gap:4mm} .a4.dense .cs-one ul{line-height:1.32} .a4.dense .cs-two{margin-top:3mm} .a4.dense .cs-two+.cons{margin-top:1.5mm;font-size:9.5pt;line-height:1.4} .a4.dense .sg.two{margin-top:2mm} .a4.dense .sg.two .im{height:17mm;min-height:0} .a4.dense .sg.two .im img{max-height:17mm} .a4.dense .sg.two .im.fp,.a4.dense .sg.two .im.fp img{height:24mm;max-height:24mm} .a4.dense footer{margin-top:2.5mm}
+.a4.dense .tt{padding:1.2mm 5mm} .a4.dense .tt b{font-size:18pt} .a4.dense .sum{margin-top:3mm}
