@@ -4,7 +4,7 @@
 'use strict';
 const CFG = window.DD_CONFIG || {};
 const DEMO = !CFG.SUPABASE_URL;
-const APP_VERSION = '1.21.0';
+const APP_VERSION = '1.21.1';
 
 // ---------------------------------------------------------------- utils
 const $ = (s, el = document) => el.querySelector(s);
@@ -719,13 +719,13 @@ async function xrShrink(src) {
   const k = Math.min(1, 400 / Math.max(im.naturalWidth, im.naturalHeight)), c = document.createElement('canvas'); c.width = Math.round(im.naturalWidth * k); c.height = Math.round(im.naturalHeight * k);
   c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); return c.toDataURL('image/jpeg', .8);
 }
-// รูปเป็นของผลนี้ไหม: เครื่องบันทึกรูปตอนเริ่มวัด แล้วค่อยเขียนผลตอนวัดจบ (ห่างราว 1-3 นาที)
-// รูปใหม่กว่าผล = กำลังวัดชิ้นถัดไป · รูปเก่ากว่าผลเกิน 5 นาทีหรือเคยใช้กับผลอื่น = ของชิ้นก่อน · สุดท้ายพนักงานดูรูปยืนยันเอง
+// รูปเป็นของผลนี้ไหม: เครื่องบันทึกรูปตอนเริ่มวัด แล้วค่อยเขียนผลตอนวัดจบ (ปกติ 1-3 นาที แต่นานได้ถ้าเปิดหน้าใส่ชื่อชิ้นงานค้างไว้)
+// รูปใหม่กว่าผล = กำลังวัดชิ้นถัดไป · รูปเก่ากว่าผลเกิน 1 ชม. หรือเคยใช้กับผลอื่น = ของชิ้นก่อน · สุดท้ายพนักงานดูรูปยืนยันเอง
 function xrPhotoState(d) {
   if (!d.photo) return 'none';
   if (d.photo.id > d.id) return 'next';
   const p = S.xrPh, u = load('dd_xr_ph', {})[d.photo.id];
-  if (d.photo.id < d.id - 5 * 60e3 || (u && u !== d.id)) return 'stale';
+  if (d.photo.id < d.id - 60 * 60e3 || (u && u !== d.id)) return 'stale';
   return p && p.id === d.photo.id ? 'ok' : 'wait';
 }
 const xrPhotoUsed = (pid, rid) => { const l = Object.entries({ ...load('dd_xr_ph', {}), [pid]: rid }).slice(-40); store('dd_xr_ph', Object.fromEntries(l)); };
