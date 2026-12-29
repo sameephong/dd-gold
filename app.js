@@ -4,7 +4,7 @@
 'use strict';
 const CFG = window.DD_CONFIG || {};
 const DEMO = !CFG.SUPABASE_URL;
-const APP_VERSION = '1.21.1';
+const APP_VERSION = '1.21.2';
 
 // ---------------------------------------------------------------- utils
 const $ = (s, el = document) => el.querySelector(s);
@@ -338,7 +338,7 @@ async function boot() {
   renderLogin();
 }
 function applySettings(st, serverTime) {
-  if (st) { S.settings = st; S.setFresh = true; store('dd_settings', st); }
+  if (st) { S.settings = st; S.setFresh = true; store('dd_settings', st); setTimeout(restoreSigs, 3000); }
   if (serverTime) { clockOffset = new Date(serverTime).getTime() - Date.now(); store('dd_clock_offset', clockOffset); }
 }
 function renderFatal(msg) { $('#app').innerHTML = `<div class="center col"><div class="logo xl">DD</div><p class="muted">${esc(msg)}</p><button class="btn" onclick="location.reload()">ลองใหม่</button></div>`; }
@@ -791,6 +791,8 @@ function fingerModal(onOk) {
     g.fillStyle = '#fff'; g.fillRect(0, 0, FP_W, FP_H);
     const k = Math.min((FP_W - 8) / img.naturalWidth, (FP_H - 48) / img.naturalHeight), iw = img.naturalWidth * k, ih = img.naturalHeight * k;
     g.drawImage(img, (FP_W - iw) / 2, 4, iw, ih);
+    // ลดเหลือสีเทา 16 ระดับ ภาพเล็กลงมากแต่ลายนิ้วมือยังชัด
+    const d = g.getImageData(0, 0, FP_W, FP_H), p = d.data; for (let i = 0; i < p.length; i += 4) { const v = Math.round((p[i] * .3 + p[i + 1] * .59 + p[i + 2] * .11) / 17) * 17; p[i] = p[i + 1] = p[i + 2] = v; p[i + 3] = 255; } g.putImageData(d, 0, 0);
     g.fillStyle = '#000'; g.font = '600 25px "IBM Plex Sans Thai", sans-serif'; g.textAlign = 'center'; g.fillText(q('#fpF').value, FP_W / 2, FP_H - 13);
     w.remove(); onOk(c.toDataURL('image/png'));
   };
@@ -1357,6 +1359,13 @@ function splitPhotos(items) {
   const out = items.map((it, i) => ({ ...it, ...(it.xrf ? { xrf: cut(it.xrf, i, it.pre_pct != null && it.pre_pct !== '' ? 'pre' : 'post') } : {}), ...(it.xrf_post ? { xrf_post: cut(it.xrf_post, i, 'post') } : {}) }));
   return { items: out, photos: photos.length ? photos : null };
 }
+// ภาพลายนิ้วมือที่เคยใหญ่เกินเพดานจนไม่ถูกบันทึก (ก่อน v1.21.2) เติมกลับจากเครื่องที่ออกบิล
+const SIG_OLD_MAX = 200000;
+async function restoreSig(rec) {
+  const p = rec.payload; if (rec.sig_ok || !p.signature || p.signature.length < SIG_OLD_MAX || !S.online || !S.session || !S.session.token) return;
+  try { await api('restore_bill_signature', { p_token: S.session.token, p_id: rec.id, p_signature: p.signature, p_signed_at: p.signed_at }); rec.sig_ok = true; await idb.put('bills', rec); } catch (e) { console.warn('restoreSig', e.message); }
+}
+async function restoreSigs() { try { for (const b of await idb.all('bills')) if (b.synced && !b.sig_ok && b.payload && (b.payload.signature || '').length >= SIG_OLD_MAX) await restoreSig(b); } catch (e) { } }
 async function saveBill(staffCode, sg) {
   const B = S.buy, total = buyTotal(), cash = B.cash == null ? total : Math.min(num(B.cash), total);
   const created = now().toISOString();
@@ -1985,7 +1994,9 @@ function billDetail(b) {
   let sigLoad = null;
   $('#reprint').onclick = async (ev) => { if (sigLoad) { busy(ev.target, true); await sigLoad; busy(ev.target, false); } printReceipt(b, staff); };
   if (b.synced && !b.localOnly && !(b.signature && b.staff_signature) && S.online && S.session.token) {
-    sigLoad = api('get_bill_signature', { p_token: S.session.token, p_id: b.id }).then(r => {
+    sigLoad = api('get_bill_signature', { p_token: S.session.token, p_id: b.id }).then(async r => {
+      // เซ็นแล้วแต่ภาพไม่อยู่ในระบบ: ใช้ภาพที่เครื่องนี้เก็บไว้ตอนออกบิล แล้วเติมกลับให้
+      if (r && !r.signature && r.signed_at) { const l = await idb.get('bills', b.id).catch(() => null), sg = l && l.payload && l.payload.signature; if (sg && new Date(l.payload.signed_at) - new Date(r.signed_at) === 0) { r.signature = sg; restoreSig(l); } }
       if (!r || !(r.signature || r.staff_signature || r.consent || r.photos)) return; if (r.photos) b.photos = r.photos; if (r.consent && r.consent.melt) { b.consent = r.consent; const cb = $('#csBill'); if (cb) cb.hidden = false; } Object.assign(b, { signature: r.signature, signed_at: r.signed_at, staff_signature: r.staff_signature, staff_signed_at: r.staff_signed_at });
       const pv = $('#a4v'); if (pv && pv === fit.el) { pv.innerHTML = receiptA4(b, staff, ''); fit(); }
     }).catch(() => {});
