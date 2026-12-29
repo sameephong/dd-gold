@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ป้ายราคาทอง DD หลอมทอง</title>
+<meta name="robots" content="noindex"><link rel="icon" href="dd-icon-v2-192.png">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;margin:0}html,body{height:100%}
+body{--u:1vmin;font-family:"IBM Plex Sans Thai",sans-serif;font-weight:600;background:#23270f;color:#fff;display:flex;flex-direction:column;padding:calc(4.2*var(--u)) calc(5*var(--u));font-variant-numeric:tabular-nums;overflow:hidden}
+header{display:flex;align-items:center;gap:calc(2.6*var(--u))}header img{width:calc(14*var(--u));border-radius:calc(1.6*var(--u))}
+h1{font-size:calc(7.4*var(--u));line-height:1.15;font-weight:700}header p{font-size:calc(3*var(--u));color:#d9d6bf;font-weight:500}
+.clk{margin-left:auto;text-align:right;font-size:calc(3*var(--u));color:#d9d6bf;font-weight:500}.clk b{display:block;font-size:calc(7.4*var(--u));line-height:1.15;color:#fff}
+.t{display:flex;justify-content:space-between;align-items:baseline;margin:calc(3.4*var(--u)) 0 calc(1.8*var(--u));font-size:calc(4.4*var(--u));font-weight:700;color:#f0c84a}.t span{font-size:calc(3*var(--u));font-weight:500;color:#d9d6bf}
+.g{flex:1;display:grid;grid-template-columns:27% 1fr 1fr;grid-template-rows:auto 1fr 1fr;gap:calc(1.1*var(--u));min-height:0}
+.g>div{display:flex;align-items:center;justify-content:center}
+.h{font-size:calc(4.6*var(--u));font-weight:700;padding:calc(1.1*var(--u));background:#4a5220;border-radius:calc(1*var(--u))}.h.z{background:none}
+.n{justify-content:flex-start!important;font-size:calc(5.6*var(--u));line-height:1.2;font-weight:700}.n small{display:block;font-size:calc(3*var(--u));font-weight:500;color:#d9d6bf}
+.v{background:#12150a;border-radius:calc(1*var(--u));color:#ffd34e;font-weight:700;font-size:calc(14.5*var(--u));letter-spacing:-.02em;line-height:1;padding-top:.12em}.v i{font-style:normal;font-size:.42em;align-self:flex-end;margin-bottom:.92em}
+footer{display:flex;align-items:center;gap:calc(3*var(--u));margin-top:calc(3*var(--u));font-size:calc(3.1*var(--u));line-height:1.4;font-weight:500}footer b{font-size:calc(4.4*var(--u));font-weight:700;display:block}#ct{white-space:pre-line}footer .q{margin-left:auto;display:flex;align-items:center;gap:calc(2*var(--u));text-align:right;white-space:nowrap}footer svg{width:calc(15*var(--u));height:calc(15*var(--u));border-radius:calc(.8*var(--u));display:block}
+
+/* จอทีวี: ใช้หน่วยตามความสูงและความกว้าง ให้พอดีทุกจอ 16:9 และใกล้เคียง */
+body{--u:min(1vh,.5625vw);cursor:none}
+.n small{margin-top:.1em}
+#shop{display:none;grid-template-columns:repeat(var(--c,3),minmax(0,1fr));grid-template-rows:none;grid-auto-rows:1fr;gap:calc(1.4*var(--u))}
+#shop>div{background:#12150a;border-radius:calc(1*var(--u));display:flex;flex-direction:column;align-items:center;justify-content:center;gap:0;min-width:0;min-height:0}
+#shop span{font-size:calc(4.6*var(--u));line-height:1.15;color:#fff}#shop b{font-size:calc(var(--f,15)*var(--u));line-height:1.05;color:#ffd34e;letter-spacing:-.02em}
+.shop #shop{display:grid}.shop #assoc{display:none}
+#pr{display:none;flex:1;flex-direction:column;justify-content:center;min-height:0;overflow:hidden;background:#12150a;border-radius:calc(1*var(--u));padding:calc(3*var(--u)) calc(6*var(--u));margin-top:calc(3.4*var(--u));--k:1}
+#pr em{font-style:normal;align-self:flex-start;background:#4a5220;font-size:calc(3.6*var(--u));line-height:1.35;font-weight:700;padding:calc(.7*var(--u)) calc(2.4*var(--u));border-radius:calc(.8*var(--u));margin-bottom:calc(2*var(--u))}
+#pr h2{font-size:calc(10.5*var(--k)*var(--u));line-height:1.25;color:#ffd34e;font-weight:700;white-space:pre-line;overflow-wrap:anywhere}
+#pr p{font-size:calc(5*var(--k)*var(--u));line-height:1.4;margin-top:calc(1.6*var(--u));font-weight:500;white-space:pre-line;overflow-wrap:anywhere}
+#pr small{font-size:calc(3.2*var(--u));color:#d9d6bf;font-weight:500;margin-top:calc(1.8*var(--u))}#pr p:empty,#pr small:empty{display:none}
+.item #pr{display:flex}.item .t,.item .g{display:none!important}
+#off{display:none;background:#b3261e;color:#fff;font-size:calc(3.2*var(--u));line-height:1.35;text-align:center;padding:calc(1*var(--u)) calc(2*var(--u));border-radius:calc(1*var(--u));position:fixed;top:calc(4.8*var(--u));left:41%;right:20%}.off #off{display:block}
+#msg{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#23270f;font-size:calc(5*var(--u));text-align:center}.ready #msg{display:none}
+</style></head><body>
+<header><img src="dd-icon-v2-512.png" alt=""><div><h1 id="name"></h1><p id="branch"></p></div><div class="clk"><b id="time"></b><span id="date"></span></div></header>
+<div id="off"></div>
+<div class="t"><div id="title"></div><span id="asof"></span></div>
+<div class="g" id="assoc"><div class="h z"></div><div class="h">รับซื้อ</div><div class="h">ขายออก</div>
+<div class="n"><span>ทองคำแท่ง<small>บาทละ</small></span></div><div class="v" id="bb"></div><div class="v" id="bs"></div>
+<div class="n"><span>ทองรูปพรรณ<small>บาทละ</small></span></div><div class="v" id="ob"></div><div class="v" id="os"></div></div>
+<div class="g" id="shop"></div>
+<div id="pr"><em id="pk"></em><h2 id="ph"></h2><p id="pd"></p><small id="pw"></small></div>
+<footer><div><b id="promo"></b><span id="note"></span></div><div class="q"><div id="ct"></div><div id="qr"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 33 33"><path fill="#fff" d="M0 0h33v33h-33z"/><path class="qrline" stroke="#1d210f" d="M2 2.5h7m1 0h2m1 0h3m3 0h1m1 0h1m2 0h7m-29 1h1m5 0h1m1 0h1m3 0h1m1 0h2m2 0h2m2 0h1m5 0h1m-29 1h1m1 0h3m1 0h1m1 0h4m1 0h4m1 0h1m1 0h1m1 0h1m1 0h3m1 0h1m-29 1h1m1 0h3m1 0h1m1 0h2m1 0h3m4 0h1m3 0h1m1 0h3m1 0h1m-29 1h1m1 0h3m1 0h1m1 0h1m4 0h2m2 0h3m2 0h1m1 0h3m1 0h1m-29 1h1m5 0h1m4 0h3m1 0h3m1 0h2m1 0h1m5 0h1m-29 1h7m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h7m-21 1h1m2 0h2m1 0h2m1 0h3m-19 1h2m1 0h1m1 0h2m1 0h1m2 0h2m3 0h1m1 0h1m2 0h1m1 0h5m-27 1h1m7 0h1m1 0h2m2 0h3m2 0h3m2 0h1m1 0h1m-27 1h1m1 0h3m3 0h1m13 0h2m1 0h2m-29 1h1m2 0h2m2 0h1m2 0h1m1 0h1m2 0h1m1 0h3m1 0h3m3 0h1m-26 1h1m3 0h2m1 0h2m1 0h1m3 0h3m1 0h1m1 0h2m1 0h1m-24 1h1m1 0h1m5 0h2m1 0h2m2 0h1m2 0h4m3 0h2m-29 1h2m4 0h1m3 0h2m1 0h3m4 0h2m1 0h1m2 0h1m1 0h1m-29 1h1m3 0h2m1 0h4m3 0h2m1 0h4m1 0h2m3 0h2m-28 1h3m2 0h1m2 0h2m1 0h1m2 0h3m1 0h1m1 0h3m1 0h1m2 0h1m-26 1h2m2 0h1m2 0h2m1 0h3m2 0h1m2 0h1m5 0h2m-29 1h1m1 0h1m3 0h1m1 0h1m2 0h2m1 0h1m1 0h2m2 0h2m1 0h1m2 0h3m-28 1h4m2 0h2m1 0h2m1 0h1m3 0h1m1 0h1m2 0h1m1 0h1m2 0h1m-28 1h1m1 0h1m1 0h1m1 0h2m6 0h4m2 0h5m3 0h1m-21 1h1m2 0h1m1 0h2m2 0h1m1 0h2m3 0h1m-25 1h7m1 0h1m2 0h1m1 0h1m5 0h2m1 0h1m1 0h1m1 0h3m-29 1h1m5 0h1m2 0h2m1 0h1m2 0h4m1 0h1m3 0h1m3 0h1m-29 1h1m1 0h3m1 0h1m1 0h1m1 0h2m2 0h1m1 0h2m2 0h6m1 0h1m-28 1h1m1 0h3m1 0h1m3 0h2m2 0h1m1 0h1m3 0h2m2 0h5m-29 1h1m1 0h3m1 0h1m1 0h3m1 0h2m2 0h1m2 0h1m3 0h4m1 0h1m-29 1h1m5 0h1m1 0h1m2 0h1m3 0h4m1 0h2m1 0h1m1 0h1m1 0h1m-28 1h7m3 0h1m2 0h5m2 0h1m1 0h1m1 0h1m2 0h2"/></svg></div></div></footer>
+<div id="msg">กำลังโหลดราคา…</div>
+<script src="config.js"></script>
+<script>
+// จอโชว์ราคา: อ่านอย่างเดียว ไม่ต้องเข้าระบบ · ดึงใหม่ทุก 30 วินาที
+(function () {
+  var C = window.DD_CONFIG || {}, D = null, lastOk = 0, skew = 0, slide = 0, KEY = 'dd_board';
+  var $ = function (i) { return document.getElementById(i); };
+  var set = function (i, t) { var e = $(i); if (e.textContent !== t) e.textContent = t; };
+  var TZ = { timeZone: 'Asia/Bangkok' }, MON = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'], DAY = ['อา.', 'จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.'];
+  var th = function (ms) { var d = new Date(ms + 7 * 3600e3); return { y: d.getUTCFullYear() + 543, m: MON[d.getUTCMonth()], d: d.getUTCDate(), w: DAY[d.getUTCDay()], t: ('0' + d.getUTCHours()).slice(-2) + ':' + ('0' + d.getUTCMinutes()).slice(-2) }; };
+  var stamp = function (ms) { var x = th(ms); return x.d + ' ' + x.m + ' ' + String(x.y).slice(2) + ' เวลา ' + x.t + ' น.'; };
+  var price = function (i, n) {
+    var e = $(i), v = Number(n), p, key; if (!(v > 0)) { set(i, '–'); return; }
+    p = v.toFixed(2).split('.'); key = v.toFixed(2); if (e.getAttribute('data-k') === key) return; e.setAttribute('data-k', key);
+    e.textContent = p[0].replace(/\B(?=(\d{3})+$)/g, ','); if (p[1] !== '00') { var s = document.createElement('i'); s.textContent = '.' + p[1]; e.appendChild(s); }
+  };
+  function draw() {
+    if (!D) return; var A = D.assoc, S = D.shop && D.shop.tiers && D.shop.tiers.length ? D.shop : null, I = D.items || [];
+    // ลำดับ: ราคาทุกหน้า แล้วคั่นด้วยโปร/ประกาศทีละอัน
+    var pr = []; if (A) pr.push('assoc'); if (S) pr.push('shop'); var seq = I.length ? [] : pr; I.forEach(function (x) { seq = seq.concat(pr, [x]); });
+    var cur = seq.length ? seq[slide % seq.length] : 'none', sh = cur === 'shop', item = typeof cur === 'object';
+    set('name', D.name || ''); set('branch', D.branch || '');
+    var ph = String(D.phone || '').replace(/\D/g, ''); ph = ph.length === 10 ? ph.slice(0, 3) + '-' + ph.slice(3, 6) + '-' + ph.slice(6) : D.phone || '';
+    set('ct', (D.line ? 'LINE ' + D.line : '') + (D.line && ph ? '\n' : '') + (ph ? 'โทร ' + ph : ''));
+    $('qr').style.display = D.line === '@018yuulj' ? '' : 'none';   // QR ทำไว้สำหรับ LINE นี้เท่านั้น
+    set('promo', D.promo || 'รับซื้อ หลอม ตรวจ % ทองด้วย X-ray');
+    document.body.classList.toggle('shop', sh); document.body.classList.toggle('item', item);
+    if (item) {
+      var dm = function (v) { var q = String(v).split('-'); return Number(q[2]) + ' ' + MON[Number(q[1]) - 1] + ' ' + (Number(q[0]) + 543); };
+      set('pk', cur.type === 'notice' ? 'ประกาศ' : 'โปรโมชั่น'); set('ph', cur.title || ''); set('pd', cur.detail || '');
+      set('pw', cur.type !== 'notice' && cur.to ? (cur.from ? dm(cur.from) + ' – ' : 'ถึง ') + dm(cur.to) : ''); set('note', '');
+      var b = $('pr'), k = 1; b.style.setProperty('--k', 1); while (b.scrollHeight > b.clientHeight + 1 && k > .4) { k -= .06; b.style.setProperty('--k', k); }   // ข้อความยาวย่อให้พอดีจอ
+    } else if (sh) {
+      set('title', 'ราคารับซื้อทองของร้าน (บาท/กรัม)'); set('asof', 'อัปเดต ' + stamp(Date.parse(S.at)));
+      set('note', 'ราคาเบื้องต้น ราคาจริงคิดตามน้ำหนักและ % ที่ตรวจได้');
+      var k = JSON.stringify(S.tiers), g = $('shop'), l = S.tiers.slice(0, 8), n = l.length;
+      if (g.getAttribute('data-k') !== k) {
+        g.setAttribute('data-k', k); g.textContent = '';
+        g.style.setProperty('--c', n <= 3 ? n : n === 4 ? 2 : n <= 6 ? 3 : 4); g.style.setProperty('--f', n <= 2 ? 22 : n <= 6 ? 13 : 11.5);
+        l.forEach(function (t) { var d = document.createElement('div'), a = document.createElement('span'), b = document.createElement('b'); a.textContent = 'ทอง ' + Number(t.pct) + '%'; b.textContent = String(Math.round(t.price)).replace(/\B(?=(\d{3})+$)/g, ','); d.appendChild(a); d.appendChild(b); g.appendChild(d); });
+      }
+    } else if (cur === 'assoc') {
+      set('title', 'ราคาทองคำ 96.5% ตามประกาศสมาคมค้าทองคำ');
+      var at = A.as_time && /^\d{4}-\d\d-\d\dT/.test(A.as_time) ? stamp(Date.parse(/(Z|[+-]\d\d:?\d\d)$/.test(A.as_time) ? A.as_time : A.as_time + '+07:00')) + (A.seq ? ' (ครั้งที่ ' + A.seq + ')' : '') : A.as_time || A.as_of || '';
+      set('asof', at ? 'ประกาศ ' + at : ''); price('bb', A.bar_buy); price('bs', A.bar_sell); price('ob', A.orn_buy); price('os', A.orn_sell);
+      set('note', 'ราคานี้เป็นราคาอ้างอิง ราคารับซื้อของร้านคิดตามน้ำหนักและ % ทองจริง');
+    } else { set('title', ''); set('asof', ''); set('note', ''); ['bb', 'bs', 'ob', 'os'].forEach(function (i) { price(i, 0); }); }
+    document.body.classList.add('ready');
+  }
+  function tick() {
+    var x = th(Date.now() + skew); set('time', x.t); set('date', x.w + ' ' + x.d + ' ' + x.m + ' ' + x.y);
+    var off = D && Date.now() - lastOk > 150e3; document.body.classList.toggle('off', !!off);
+    if (off) set('off', 'อินเทอร์เน็ตขัดข้อง ราคาบนจออาจไม่ล่าสุด กรุณาสอบถามพนักงาน');
+  }
+  function load() {
+    var r = new XMLHttpRequest(); r.open('POST', String(C.SUPABASE_URL || '').replace(/\/$/, '') + '/rest/v1/rpc/board_data');
+    r.timeout = 12000; r.setRequestHeader('Content-Type', 'application/json'); r.setRequestHeader('apikey', C.SUPABASE_KEY || '');
+    r.onload = function () {
+      if (r.status !== 200) return; var d; try { d = JSON.parse(r.responseText); } catch (e) { return; } if (!d || !d.now) return;
+      D = d; lastOk = Date.now(); skew = Date.parse(d.now) - Date.now(); if (Math.abs(skew) < 5000) skew = 0;
+      draw(); tick();
+    };
+    r.send('{}');
+  }
+  var born = Date.now();
+  setInterval(tick, 1000); setInterval(load, 30000); setInterval(function () { slide++; draw(); }, 12000);
+  setInterval(function () { if (Date.now() - born > 6 * 3600e3 && Date.now() - lastOk < 60e3) location.reload(); }, 60000);   // รับหน้าเวอร์ชันใหม่เอง
+  var wake = function () { try { if (navigator.wakeLock && !document.hidden) navigator.wakeLock.request('screen').catch(function () { }); } catch (e) { } };
+  document.addEventListener('visibilitychange', wake); wake(); tick(); load();
+})();
+</script></body></html>

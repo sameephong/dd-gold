@@ -4,7 +4,7 @@
 'use strict';
 const CFG = window.DD_CONFIG || {};
 const DEMO = !CFG.SUPABASE_URL;
-const APP_VERSION = '1.24.0';
+const APP_VERSION = '1.25.0';
 
 // ---------------------------------------------------------------- utils
 const $ = (s, el = document) => el.querySelector(s);
@@ -3470,10 +3470,35 @@ async function lineTab() {
     catch (er) { toast(errText(er), 'err'); busy(e.target, false); }
   };
 }
+const bdState = (x) => x.on === false ? ['ปิดไว้', ''] : x.to && x.to < bkkDate() ? ['หมดเขตแล้ว', 'bad'] : x.from && x.from > bkkDate() ? ['รอวันเริ่ม', 'warn'] : ['กำลังขึ้นจอ', 'ok'];
+function boardItem(i) {
+  const list = () => deepCopy((S.settings.board || {}).items || []), x = i < 0 ? { type: 'promo', title: '', detail: '', from: '', to: '', on: true } : list()[i]; if (!x) return;
+  modal(`<h2>${i < 0 ? 'เพิ่ม' : 'แก้'}โปรโมชั่น / ประกาศ</h2>
+    <label>ประเภท<select id="biT"><option value="promo" ${x.type !== 'notice' ? 'selected' : ''}>โปรโมชั่น</option><option value="notice" ${x.type === 'notice' ? 'selected' : ''}>ประกาศ</option></select></label>
+    <label>หัวข้อ * <span class="muted sm">(สั้นๆ ไม่เกิน 2 บรรทัด)</span><textarea id="biH" rows="2" maxlength="100">${esc(x.title)}</textarea></label>
+    <label>รายละเอียด / เงื่อนไข<textarea id="biD" rows="3" maxlength="200">${esc(x.detail || '')}</textarea></label>
+    <div class="grid2"><label>วันเริ่ม<input id="biF" type="date" value="${esc(x.from || '')}"></label><label>วันจบ<input id="biE" type="date" value="${esc(x.to || '')}"></label></div>
+    <p class="muted sm">ไม่ใส่วันเริ่ม = ขึ้นเลย · ไม่ใส่วันจบ = ขึ้นจนกว่าจะปิดเอง</p>
+    <label class="switch"><input type="checkbox" id="biO" ${x.on !== false ? 'checked' : ''}> เปิดใช้</label>
+    <div class="row end">${i < 0 ? '' : '<button class="btn ghost danger-t" id="biX">ลบ</button>'}<button class="btn ghost" onclick="closeModal()">ยกเลิก</button><button class="btn gold" id="biS">บันทึก</button></div>`, { sticky: true });
+  const put = async (l, btn) => {
+    if (!S.online || !S.session.token) return toast('ต้องออนไลน์เพื่อบันทึก', 'err');
+    const v = { ...(S.settings.board || {}), items: l }; busy(btn, true);
+    try { await api('save_setting', { p_token: S.session.token, p_key: 'board', p_value: v }); S.settings.board = v; store('dd_settings', S.settings); closeModal(); toast('บันทึกแล้ว จอจะเปลี่ยนใน 30 วินาที'); renderSettings(); }
+    catch (e) { busy(btn, false); toast(errText(e), 'err'); }
+  };
+  $('#biS').onclick = (ev) => {
+    const n = { type: $('#biT').value, title: $('#biH').value.trim(), detail: $('#biD').value.trim(), from: $('#biF').value, to: $('#biE').value, on: $('#biO').checked };
+    if (!n.title) return toast('ใส่หัวข้อ', 'err');
+    if (n.from && n.to && n.to < n.from) return toast('วันจบต้องไม่ก่อนวันเริ่ม', 'err');
+    const l = list(); if (i < 0) { if (l.length >= 5) return toast('ใส่ได้สูงสุด 5 อัน', 'err'); l.push(n); } else l[i] = n; put(l, ev.target);
+  };
+  if ($('#biX')) $('#biX').onclick = (ev) => { if (!confirm('ลบรายการนี้?')) return; const l = list(); l.splice(i, 1); put(l, ev.target); };
+}
 function renderSettings() {
   if (!isOwner()) return go('buy');
   const st = deepCopy(S.settings), P = st.prices, shop = st.shop, rc = st.receipt || {};
-  const tabs = [['prices', 'ราคา'], ['shop', 'ข้อมูลร้าน'], ['receipt', 'ใบรับซื้อ'], ['cancel', 'ยกเลิกบิล'], ['melt', 'หลอม'], ['sale', 'ขาย · ลิ้นชัก · สิทธิ์ดู'], ['line', 'LINE แจ้งเตือน']];
+  const tabs = [['prices', 'ราคา'], ['shop', 'ข้อมูลร้าน'], ['receipt', 'ใบรับซื้อ'], ['cancel', 'ยกเลิกบิล'], ['melt', 'หลอม'], ['sale', 'ขาย · ลิ้นชัก · สิทธิ์ดู'], ['line', 'LINE แจ้งเตือน'], ['board', 'จอราคา']];
   let body = '';
   if (setTab === 'prices') {
     body = `<div class="card">
@@ -3506,6 +3531,21 @@ function renderSettings() {
       <div class="logo-up">${shop.logo ? `<img src="${shop.logo}" alt="">` : '<span class="logo xl">DD</span>'}<div><label class="btn ghost sm">อัปโหลดโลโก้<input type="file" id="logo" accept="image/*" hidden></label>${shop.logo ? '<button class="btn ghost sm" id="rmLogo">ลบโลโก้</button>' : ''}<p class="muted sm">ใช้บนหน้าจอและใบรับซื้อ (ขาวดำจะชัดที่สุด)</p></div></div>
       ${[['name', 'ชื่อร้าน'], ['name2', 'ชื่อรอง'], ['branch', 'สาขา'], ['address', 'ที่อยู่'], ['phone', 'โทร'], ['line', 'LINE'], ['footer', 'ข้อความท้ายใบ']].map(([f, l]) => `<label>${l}<input data-shop="${f}" value="${esc(shop[f] || '')}"></label>`).join('')}
       <button class="btn gold block" id="saveShop">บันทึกข้อมูลร้าน</button></div>`;
+  } else if (setTab === 'board') {
+    const bd = Object.assign({ assoc: true, shop: true, promo: '', items: [] }, S.settings.board || {}), url = new URL('board.html', location.href).href.split('?')[0], fresh = P.date === bkkDate();
+    body = `<div class="card"><div class="card-h"><h2>จอโชว์ราคาบนทีวี</h2></div>
+      <label class="switch"><input type="checkbox" id="bdA" ${bd.assoc ? 'checked' : ''}> ราคาสมาคมค้าทองคำ (อัปเดตเอง)</label>
+      <label class="switch"><input type="checkbox" id="bdS" ${bd.shop ? 'checked' : ''}> ราคารับซื้อของร้าน บาท/กรัม ตาม %</label>
+      <p class="muted sm">เปิดทั้งสองอย่าง จอจะสลับทุก 12 วินาที · แก้ราคาในแอปแล้วจอเปลี่ยนเองใน 30 วินาที</p>
+      ${bd.shop && !fresh ? '<div class="banner warn"><span>วันนี้ยังไม่ได้ตั้งราคา — จอจะซ่อนราคาร้านไว้จนกว่าจะตั้งราคาวันนี้</span></div>' : ''}
+      <label>ข้อความโปรโมชั่นล่างจอ<input id="bdP" maxlength="60" value="${esc(bd.promo || '')}" placeholder="รับซื้อ หลอม ตรวจ % ทองด้วย X-ray"></label>
+      <button class="btn gold block" id="saveBd">บันทึก</button></div>
+      <div class="card"><div class="card-h"><h2>โปรโมชั่น / ประกาศ เต็มจอ</h2>${bd.items.length < 5 ? '<button class="btn sm gold" id="bdAdd">+ เพิ่ม</button>' : '<span class="muted sm">ครบ 5 อันแล้ว</span>'}</div>
+      <p class="muted sm">ขึ้นสลับกับหน้าราคาทีละอัน · ถึงวันเริ่มขึ้นเอง พ้นวันจบหายเอง</p>
+      <div class="list">${bd.items.map((x, i) => { const st = bdState(x); return `<div class="list-row"><button class="linkish grow" style="text-align:left" data-bded="${i}"><b>${esc(String(x.title).replace(/\n/g, ' '))}</b><br><span class="muted sm">${x.type === 'notice' ? 'ประกาศ' : 'โปรโมชั่น'}${x.from || x.to ? ' · ' + (x.from ? shortTh(x.from) : '') + ' – ' + (x.to ? shortTh(x.to) : 'ไม่มีกำหนด') : ''}</span></button><span class="pill ${st[1]}">${st[0]}</span></div>`; }).join('') || '<p class="muted center-t">ยังไม่มี</p>'}</div></div>
+      <div class="card"><h2>ลิงก์สำหรับเปิดในทีวี</h2><p style="word-break:break-all"><b>${esc(url)}</b></p>
+      <p class="muted sm">ใครมีลิงก์นี้ก็ดูราคาบนจอได้ แต่แก้อะไรไม่ได้ และไม่เห็นข้อมูลลูกค้าหรือสูตรกำไร</p>
+      <div class="row"><button class="btn ghost" id="bdCopy">คัดลอกลิงก์</button><a class="btn" href="${esc(url)}" target="_blank" rel="noopener">เปิดดูตัวอย่าง</a></div></div>`;
   } else if (setTab === 'sale') {
     const sc = saleCfg(), sv = Object.assign({ sales: false, profit: false, pending: false }, (S.settings && S.settings.staff_view) || {});
     body = `<div class="card"><div class="card-h"><h2>สิทธิ์การขาย</h2></div>
@@ -3571,7 +3611,12 @@ function renderSettings() {
     try { await api('save_setting', { p_token: S.session.token, p_key: key, p_value: value }); S.settings[key] = value; store('dd_settings', S.settings); toast('บันทึกแล้ว'); renderSettings(); }
     catch (e) { toast(errText(e), 'err'); busy(btn, false); }
   };
-  if (setTab === 'prices') {
+  if (setTab === 'board') {
+    $('#saveBd').onclick = (e) => { const a = $('#bdA').checked, b = $('#bdS').checked; if (!a && !b) return toast('เลือกอย่างน้อย 1 อย่าง', 'err'); save('board', { ...(S.settings.board || {}), assoc: a, shop: b, promo: $('#bdP').value.trim() }, e.target); };
+    if ($('#bdAdd')) $('#bdAdd').onclick = () => boardItem(-1);
+    $$('[data-bded]').forEach(x => x.onclick = () => boardItem(+x.dataset.bded));
+    $('#bdCopy').onclick = async () => { try { await navigator.clipboard.writeText(new URL('board.html', location.href).href.split('?')[0]); toast('คัดลอกแล้ว'); } catch (x) { toast('คัดลอกไม่ได้', 'err'); } };
+  } else if (setTab === 'prices') {
     const calc = () => { const v = num($('#assocP').value); $('#assocCalc').textContent = v ? `= ${money(Math.round(v / 15.244))} บาท/กรัม สำหรับ 96.5%${$('#autoOn') && $('#autoOn').checked ? ' (ราคาอ้างอิง — ราคารับซื้อจริงดูในสูตรด้านล่าง)' : ''}` : ''; };
     $('#assocP').oninput = calc; calc();
     $$('[data-addtier]').forEach(b => b.onclick = () => { collect(); P.metals[b.dataset.addtier].tiers.push({ pct: 0, price: 0 }); S._draft = st; redraw(); });
