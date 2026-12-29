@@ -114,6 +114,7 @@
       const o = db.staff.find(x => x.code === p_code.toUpperCase()); if (o.role !== 'owner') return { error: 'OWNER_ONLY' };
       log(o, a.dev, 'approve_transfer_name', p_info); return { ok: true, code: o.code, at: new Date().toISOString() };
     },
+    backup_status: ({ p_token }) => { owner(p_token); return { configured: false, db_bytes: 0, now: new Date().toISOString() }; },
     find_customers: ({ p_token, p_q }) => {
       auth(p_token); const q = (p_q || '').trim().toLowerCase(); if (q.length < 2) return [];
       const byBill = new Set(db.bills.filter(b => b.bill_no.toLowerCase().includes(q)).map(b => b.customer_id));

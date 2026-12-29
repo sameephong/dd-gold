@@ -4,7 +4,7 @@
 'use strict';
 const CFG = window.DD_CONFIG || {};
 const DEMO = !CFG.SUPABASE_URL;
-const APP_VERSION = '1.23.0';
+const APP_VERSION = '1.24.0';
 
 // ---------------------------------------------------------------- utils
 const $ = (s, el = document) => el.querySelector(s);
@@ -1008,7 +1008,7 @@ async function renderBoard(quiet) {
       : `${esc(it.map(i => i.kind).filter(Boolean).join('+') || 'รายการ')} ${gram(w)} ก. · เบื้องต้น ${money(it.reduce((t, i) => t + num(i.pre_amount != null ? i.pre_amount : i.amount), 0))}`;
     return `<button class="jrow" data-job="${esc(j.id)}"><span class="jno">${esc(j.job_no || '')}</span><span class="jd"><b>${esc((j.customer || {}).name || 'ยังไม่มีผู้ขาย')}</b><small>${desc}</small></span>${jobPill(j.status)}${loadLocalJobs()[j.id] ? '<span class="jsync" title="ยังไม่ส่งขึ้นระบบ">⟳</span>' : ''}</button>`;
   };
-  shell('รับซื้อ', `<div id="xfTodo"></div>
+  shell('รับซื้อ', `<div id="bkBan"></div><div id="xfTodo"></div>
     ${stale ? `<div class="banner warn">ราคายังไม่ได้อัปเดตวันนี้ ${isOwner() ? '<button class="btn sm" id="setTodayPrice">ตั้งราคาวันนี้</button>' : '— แจ้งเจ้าของ'}</div>` : ''}
     ${S.jobsUnavailable ? '<div class="banner warn">กระดานงานยังไม่พร้อม — รัน schema.sql ตัวใหม่ใน Supabase (ระหว่างนี้งานเก็บไว้ในเครื่องนี้)</div>' : ''}
     <div class="card"><div class="card-h"><h2>งานรับซื้อ</h2><button class="btn gold" id="jbNew">+ งานใหม่</button></div>
@@ -1271,6 +1271,7 @@ async function slipView(b, staff) {
 }
 // แถบเตือน: บิลที่รอโอน / โอนแล้วแต่ยังไม่มีสลิป (ทุกวัน)
 async function loadXfTodo() {
+  loadBkBan();
   const el = $('#xfTodo'); if (!el || !S.online || !S.session || !S.session.token) return;
   let l; try { l = await api('list_transfer_todo', { p_token: S.session.token }); } catch (e) { return; }
   if (!el.isConnected || !Array.isArray(l)) return;
@@ -2120,7 +2121,7 @@ async function renderBillsLegacy() {
   const byMetal = {}; ok.forEach(b => b.items.forEach(it => { const k = it.metal; byMetal[k] = byMetal[k] || { w: 0, a: 0 }; byMetal[k].w += num(it.weight); byMetal[k].a += num(it.amount); }));
   const byPct = {}; ok.forEach(b => b.items.filter(i => i.metal === 'gold').forEach(it => { byPct[it.pct] = (byPct[it.pct] || 0) + num(it.weight); }));
   const M = metals();
-  $('.main').innerHTML = `${isOwner() && S.pendingReq ? `<div class="banner warn">⚠️ มีคำขอยกเลิกบิลรออนุมัติ ${S.pendingReq} รายการ <button class="btn sm" id="goReq">ดู / อนุมัติ</button></div>` : ''}<h1 class="screen-title">สรุป <input type="date" id="bdate" value="${S.billsDate}" max="${bkkDate()}"></h1><div id="xfTodo"></div>
+  $('.main').innerHTML = `${isOwner() && S.pendingReq ? `<div class="banner warn">⚠️ มีคำขอยกเลิกบิลรออนุมัติ ${S.pendingReq} รายการ <button class="btn sm" id="goReq">ดู / อนุมัติ</button></div>` : ''}<h1 class="screen-title">สรุป <input type="date" id="bdate" value="${S.billsDate}" max="${bkkDate()}"></h1><div id="bkBan"></div><div id="xfTodo"></div>
     ${!fromServer && S.session.token ? '' : ''}
     ${!fromServer ? '<div class="banner warn">ออฟไลน์ — แสดงเฉพาะบิลที่ทำในเครื่องนี้</div>' : ''}
     <div class="kpis">
@@ -2945,7 +2946,7 @@ async function renderBills() {
   const waitList = (waitFilter === 'shop' ? pendShop : waitFilter === 'ref' ? pendRef : pend);
   $('.main').innerHTML = `${isOwner() && S.pendingReq ? `<div class="banner warn">⚠️ มีคำขอยกเลิกบิลรออนุมัติ ${S.pendingReq} รายการ <button class="btn sm" id="goReq">ดู / อนุมัติ</button></div>` : ''}
   <h1 class="screen-title">สรุป ${modeToggle()} <input type="date" id="bdate" value="${S.billsDate}" max="${bkkDate()}"> <span class="muted sm" style="font-weight:400">อัปเดตล่าสุด ${thTime(d.server_time)}</span> <button class="btn ghost sm" id="sumRefresh">รีเฟรช</button></h1>
-  <div id="xfTodo"></div>
+  <div id="bkBan"></div><div id="xfTodo"></div>
   ${local.length ? `<div class="banner warn">มีบิลในเครื่องนี้ยังไม่ส่งขึ้นระบบ ${local.length} บิล — ยังไม่รวมในตัวเลขด้านล่าง <button class="btn sm" id="syncBtn">ส่งเลย</button></div>` : ''}
   <div class="flow">
     ${V.sales ? `<div class="kpi in"><span>💰 เงินเข้า${S.billsDate === bkkDate() ? 'วันนี้' : ''}</span><b>+${money(inTotal)}</b><small>ขาย/รับเงิน ${inN} รายการ</small></div>` : ''}
@@ -3159,6 +3160,97 @@ async function customerDetail(c) {
   $('#buyFrom').onclick = () => { closeModal(); S.buy = newBuy(); S.screen = 'buy'; setCustomer({ ...full, source: 'search' }); };
 }
 
+// ---------------------------------------------------------------- สำรองข้อมูลลงคอมร้าน + Google Drive (DD Helper 2.2 ขึ้นไป)
+const DB_MAX = 500 * 1048576;   // พื้นที่แผนฟรีของ Supabase
+const BK_ERR = { NOT_SETUP: 'ยังไม่ได้ตั้งค่า', BUSY: 'กำลังสำรองอยู่ รอสักครู่', NET: 'ต่ออินเทอร์เน็ตไม่ได้', BACKUP_KEY: 'กุญแจสำรองถูกเปลี่ยน — ตั้งค่าใหม่ที่คอมเครื่องนี้', KEY_LOST: 'กุญแจสำรองใช้ไม่ได้ — ตั้งค่าใหม่', DISK: 'เขียนไฟล์ในคอมไม่ได้ — ตรวจพื้นที่ว่าง',
+  WRONG_PASS: 'รหัสไม่ถูกต้อง เปิดไฟล์นี้ไม่ได้', NO_FILE: 'ยังไม่มีไฟล์สำรอง', BAD_FILE: 'ไฟล์สำรองเสีย — กด "สำรองตอนนี้" เพื่อทำใหม่', BAD_REQUEST: 'ข้อมูลที่กรอกไม่ครบ' };
+const bkErr = (m) => BK_ERR[m] || (String(m).startsWith('MISSING') ? 'ไฟล์สำรองหายบางไฟล์ — กด "สำรองตอนนี้" เพื่อเก็บใหม่' : errText({ message: m }));
+async function helperPost(path, data, ms = 15000) {
+  const ctrl = new AbortController(), t = setTimeout(() => ctrl.abort(), ms);
+  try {
+    const r = await fetch((CFG.HELPER_URL || 'http://127.0.0.1:8765') + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data || {}), signal: ctrl.signal, cache: 'no-store' }).then(x => x.json());
+    if (!r.ok) throw new Error(r.error || 'BAD_REQUEST'); return r.data;
+  } finally { clearTimeout(t); }
+}
+async function bkHelper() { if (!helperOn()) return null; try { const r = await helperGet('/backup/status', 4000); return r.ok ? r.data : null; } catch (e) { return null; } }
+const mb = (n) => { const x = num(n) / 1048576; return x < 10 ? x.toFixed(1) : Math.round(x).toLocaleString('en-US'); };
+const bkLate = (st) => st && st.configured && (new Date(st.now) - new Date(st.last_at || st.created_at)) > 50 * 3600e3;
+// แถบเตือนเจ้าของ: ไม่ได้สำรองเกิน 2 วัน / ไม่ขึ้น Google Drive / พื้นที่ใกล้เต็ม
+let bkCache = null;
+async function loadBkBan() {
+  const el = $('#bkBan'); if (!el || !isOwner() || !S.online || !S.session || !S.session.token) return;
+  if (!bkCache || Date.now() - bkCache.t > 20 * 60e3) { try { bkCache = { t: Date.now(), st: await api('backup_status', { p_token: S.session.token }) }; } catch (e) { return; } }
+  const st = bkCache.st, m = []; if (!el.isConnected || !st) return;
+  if (bkLate(st)) m.push(`💾 ไม่ได้สำรองข้อมูล${st.last_at ? 'ตั้งแต่ ' + thDateTime(st.last_at) : 'เลย'} — เปิดคอมร้านและ DD Helper`);
+  else if (st.configured && st.last_at && st.info && st.info.drive === false) m.push('💾 สำรองลงคอมแล้ว แต่ยังไม่ขึ้น Google Drive — เปิดโปรแกรม Google Drive ที่คอมร้าน');
+  if (num(st.db_bytes) > DB_MAX * .7) m.push(`🗄️ พื้นที่ข้อมูลใช้ไป ${Math.round(num(st.db_bytes) / DB_MAX * 100)}% — ควรอัปแผน Supabase ก่อนเต็ม`);
+  el.innerHTML = m.map(x => `<div class="banner warn"><span>${esc(x)}</span></div>`).join('');
+}
+async function renderBk() {
+  const el = $('#bkCard'); if (!el) return;
+  if (!S.online || !S.session.token) { el.innerHTML = '<p class="muted sm">ต้องออนไลน์</p>'; return; }
+  let st, h; try { [st, h] = await Promise.all([api('backup_status', { p_token: S.session.token }), bkHelper()]); } catch (e) { el.innerHTML = `<p class="muted sm">${esc(errText(e))}</p>`; return; }
+  if (!el.isConnected) return;
+  bkCache = { t: Date.now(), st };
+  const row = (ok, n, t) => `<div class="hw-row"><b class="${ok ? 'okc' : 'bad'}">${ok ? '✓' : '✕'}</b><span>${n}</span><span class="muted sm">${esc(t)}</span></div>`;
+  const pc = Math.round(num(st.db_bytes) / DB_MAX * 100), here = h && h.setup && h.err !== 'BACKUP_KEY', inf = st.info || {};
+  el.innerHTML = `<p class="muted sm">เก็บทุกวันลงคอมร้านและ Google Drive ไฟล์เข้ารหัส เปิดได้ด้วยรหัสของเจ้าของเท่านั้น</p>
+    ${st.configured ? row(!!st.last_at && !bkLate(st), 'สำรองล่าสุด', st.last_at ? `${thDateTime(st.last_at)} · ${num(inf.rows).toLocaleString('en-US')} แถว · ${mb(inf.bytes)} MB` : 'ยังไม่เคยสำเร็จ') + (st.last_at ? row(!!inf.drive, 'Google Drive', inf.drive ? 'คัดลอกแล้ว' : 'ยังไม่ขึ้น — เปิดโปรแกรม Google Drive แล้วกดสำรองตอนนี้') : '') : row(false, 'ยังไม่ได้เปิดใช้', h ? '' : 'ตั้งค่าที่คอมร้าน')}
+    ${h && h.running ? '<div class="banner info"><span><span class="spin"></span> กำลังสำรอง…</span></div>' : h && h.setup && h.err ? `<div class="banner warn"><span>รอบล่าสุดไม่สำเร็จ: ${esc(bkErr(h.err))}</span></div>` : ''}
+    ${row(pc < 70, 'พื้นที่ข้อมูลของแอป', `${mb(st.db_bytes)} จาก 500 MB (${pc}%)`)}
+    ${here ? `<p class="muted sm">สำรองเองทุกวัน ${String(h.hour).padStart(2, '0')}:00 น. ถ้าคอมปิดอยู่จะทำตอนเปิดเครื่อง · โฟลเดอร์ ${esc(h.dir)}</p>` : ''}
+    <div class="row">${here ? `<button class="btn" id="bkRun" ${h.running ? 'disabled' : ''}>สำรองตอนนี้</button><button class="btn ghost" id="bkChk">ตรวจไฟล์สำรอง</button>` : ''}${h ? `<button class="btn ${here ? 'ghost' : 'gold'}" id="bkSet">${here ? 'ตั้งค่าใหม่' : 'เปิดใช้การสำรอง'}</button>` : ''}</div>
+    ${h ? '' : `<p class="muted sm">${helperOn() ? 'ไม่พบ DD Helper 2.2 — เปิดโปรแกรมรุ่นใหม่ที่คอมร้าน แล้วเปิดหน้านี้อีกครั้ง' : 'ตั้งค่าและกดสำรองได้ที่คอมร้านซึ่งเชื่อม DD Helper เท่านั้น'}</p>`}`;
+  if ($('#bkSet')) $('#bkSet').onclick = () => bkSetup(h, here);
+  if ($('#bkChk')) $('#bkChk').onclick = bkVerify;
+  if ($('#bkRun')) $('#bkRun').onclick = async (ev) => { busy(ev.target, true); try { await helperPost('/backup/run'); } catch (e) { toast(bkErr(e.message), 'err'); } setTimeout(renderBk, 1500); };
+  if (h && h.running) setTimeout(() => { if (el.isConnected) renderBk(); }, 3000);
+}
+function bkSetup(h, again) {
+  modal(`<h2>${again ? 'ตั้งค่าสำรองใหม่' : 'เปิดใช้การสำรองข้อมูล'}</h2>
+    ${again ? '<div class="banner warn"><span>ไฟล์สำรองเก่ายังต้องเปิดด้วยรหัสเก่า อย่าทิ้งรหัสเก่า</span></div>' : ''}
+    ${row2(!!h.drive_found, h.drive_found ? 'เจอ Google Drive: ' + h.drive_found : 'ยังไม่เจอโฟลเดอร์ DD Backup ใน Google Drive — เปิดใช้ก่อนได้ แล้วระบบจะคัดลอกให้เองเมื่อเจอ')}
+    <label>รหัสเปิดไฟล์สำรอง *<input id="bkP1" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="100" placeholder="อย่างน้อย 10 ตัว"></label>
+    <button class="btn ghost sm" id="bkGen" type="button">สุ่มรหัสให้</button>
+    <label>พิมพ์รหัสอีกครั้ง *<input id="bkP2" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="100"></label>
+    <div class="banner ac-b ac-bad">⚠️ ลืมรหัสนี้ = เปิดไฟล์สำรองไม่ได้เลย ไม่มีใครกู้ให้ได้ รวมถึงผู้ทำระบบ<br>จดใส่กระดาษเก็บ 2 ที่ และอย่าเก็บไว้แค่ในคอมร้าน</div>
+    <label>เวลาสำรองทุกวัน<select id="bkH">${[17, 18, 19, 20, 21, 22].map(x => `<option value="${x}" ${x === (h.hour || 19) ? 'selected' : ''}>${x}:00 น.</option>`).join('')}</select></label>
+    <label class="chk-row"><input type="checkbox" id="bkOk"> <span>จดรหัสใส่กระดาษแล้ว</span></label>
+    <label>PIN เจ้าของ (${esc(me().code)})<input id="bkPin" type="password" inputmode="numeric" maxlength="6" class="pin-input" autocomplete="off"></label>
+    <div class="row end"><button class="btn ghost" onclick="closeModal()">ยกเลิก</button><button class="btn gold" id="bkGo">เปิดใช้ แล้วสำรองเลย</button></div>`, { sticky: true });
+  $('#bkGen').onclick = () => { const a = '23456789abcdefghjkmnpqrstuvwxyz', r = crypto.getRandomValues(new Uint32Array(16)); $('#bkP1').value = Array.from(r, x => a[x % a.length]).join('').match(/.{4}/g).join('-'); $('#bkP2').value = ''; toast('จดรหัสนี้ใส่กระดาษ แล้วพิมพ์ซ้ำในช่องถัดไป'); };
+  $('#bkGo').onclick = async (ev) => {
+    const p = $('#bkP1').value.trim();
+    if (Array.from(p).length < 10) return toast('รหัสต้องยาวอย่างน้อย 10 ตัว', 'err');
+    if (/^[\d\s-]+$/.test(p) && p.replace(/\D/g, '').length < 16) return toast('ตัวเลขล้วนเดาง่าย ใช้ตัวอักษรผสม หรือกด "สุ่มรหัสให้"', 'err');
+    if (p !== $('#bkP2').value.trim()) return toast('รหัสสองช่องไม่ตรงกัน', 'err');
+    if (!$('#bkOk').checked) return toast('จดรหัสใส่กระดาษก่อน แล้วติ๊กยืนยัน', 'err');
+    if (!$('#bkPin').value) return toast('ใส่ PIN เจ้าของ', 'err');
+    busy(ev.target, true);
+    try {
+      const k = await api('create_backup_key', { p_token: S.session.token, p_pin: $('#bkPin').value });
+      await helperPost('/backup/setup', { url: CFG.SUPABASE_URL, anon: CFG.SUPABASE_KEY, key: k.key, pass: p, hour: +$('#bkH').value }, 60000);
+      await helperPost('/backup/run'); closeModal(); toast('เปิดใช้แล้ว กำลังสำรองครั้งแรก'); setTimeout(renderBk, 1500);
+    } catch (e) { busy(ev.target, false); toast(bkErr(e.message), 'err'); if ($('#bkPin')) $('#bkPin').value = ''; }
+  };
+}
+const row2 = (ok, t) => `<div class="hw-row"><b class="${ok ? 'okc' : 'bad'}">${ok ? '✓' : '✕'}</b><span class="sm">${esc(t)}</span></div>`;
+function bkVerify() {
+  modal(`<h2>ตรวจไฟล์สำรอง</h2><p class="muted sm">ลองเปิดไฟล์ล่าสุดด้วยรหัสของคุณ แล้วนับข้อมูลข้างใน — ควรทำเดือนละครั้ง ไม่กระทบข้อมูลในแอป</p>
+    <label>รหัสเปิดไฟล์สำรอง<input id="bvP" type="password" autocomplete="off" maxlength="100" autofocus></label><div id="bvR"></div>
+    <div class="row end"><button class="btn ghost" onclick="closeModal()">ปิด</button><button class="btn gold" id="bvGo">ตรวจ</button></div>`);
+  $('#bvP').onkeydown = (e) => { if (e.key === 'Enter') $('#bvGo').click(); };
+  $('#bvGo').onclick = async (ev) => {
+    if (!$('#bvP').value.trim()) return toast('ใส่รหัส', 'err');
+    busy(ev.target, true);
+    try {
+      const r = await helperPost('/backup/verify', { pass: $('#bvP').value }, 600000), c = r.counts || {}; if (!$('#bvR')) return;
+      $('#bvR').innerHTML = `<div class="banner ok ac-b">✓ เปิดได้ ข้อมูลครบ · ชุดที่ตรวจ: ${r.where === 'drive' ? 'Google Drive' : 'คอมเครื่องนี้'}<br>สำรองเมื่อ ${esc(thDateTime(r.at))}<br>บิลรับซื้อ ${num(c.bills)} · ลูกค้า ${num(c.customers)} · ขาย ${num(c.sales)} · หลอม ${num(c.melts)} · ตั๋วจำนำ ${num(c.pawn_tickets)}</div>`;
+    } catch (e) { if ($('#bvR')) $('#bvR').innerHTML = `<div class="banner ac-b ac-bad">${esc(bkErr(e.message))}</div>`; }
+    busy(ev.target, false);
+  };
+}
+
 // ---------------------------------------------------------------- more
 function renderMore() {
   const items = [
@@ -3172,6 +3264,7 @@ function renderMore() {
     <div class="card"><h2>อุปกรณ์คอมร้าน</h2><p class="muted sm">X-ray · สแกนนิ้ว · อ่านบัตร — ใช้ได้เฉพาะคอมที่เปิดโปรแกรม DD Helper</p>
     <div id="hwSt">${helperOn() ? '<p class="muted sm">เครื่องนี้เชื่อมไว้แล้ว</p>' : ''}</div>
     <div class="row"><button class="btn" id="hwTest">${helperOn() ? 'เช็กอุปกรณ์' : 'เชื่อมอุปกรณ์'}</button>${helperOn() ? '<button class="btn ghost" id="hwOff">เลิกเชื่อมเครื่องนี้</button>' : ''}</div></div>
+    ${isOwner() ? '<div class="card"><h2>สำรองข้อมูล</h2><div id="bkCard"><p class="muted sm">กำลังตรวจ…</p></div></div>' : ''}
     <div class="card"><h2>แผ่นเซ็นชื่อ</h2>
     <label class="chk-row"><input type="checkbox" id="penOn" ${penOnly() ? 'checked' : ''}> <span>ปากกาใช้<b>เซ็นอย่างเดียว</b> กดปุ่มในแอปไม่ได้ (ใช้เมาส์กด)</span></label>
     <div id="penTest">แตะปากกาตรงนี้เพื่อทดสอบ</div></div>
@@ -3189,6 +3282,7 @@ function renderMore() {
   $$('[data-go3]').forEach(b => b.onclick = () => b.dataset.go3 === 'todayprice' ? dailyPriceModal() : go(b.dataset.go3));
   $('#testPrint').onclick = () => printReceipt({ bill_no: 'TEST-0000', created_at: now().toISOString(), staff_code: me().code, customer: { name: 'ทดสอบพิมพ์', id_card: '1234567890123' }, items: [{ metal: 'gold', kind: 'ทดสอบ', pct: 96.5, weight: 1, price_per_g: 1000, amount: 1000 }], total: 1000, pay_cash: 1000, pay_transfer: 0 }, me());
   if ($('#hwOff')) $('#hwOff').onclick = () => { store('dd_helper_on', null); renderMore(); };
+  if ($('#bkCard')) renderBk();
   $('#hwTest').onclick = async (ev) => {
     busy(ev.target, true);
     try {
@@ -3595,7 +3689,7 @@ async function renderAudit() {
   shell('ประวัติการใช้งาน', '<div class="center"><span class="spin big"></span></div>');
   let rows = [];
   try { rows = await api('list_audit', { p_token: S.session.token, p_from: auditDate, p_to: auditDate }); } catch (e) { toast(errText(e), 'err'); }
-  const A = { login: 'เข้าระบบ', logout: 'ออกจากระบบ', pin_wrong: '⚠ ใส่ PIN ผิด', create_bill: 'ทำบิลรับซื้อ', bill_transferred: 'โอนเงินให้ลูกค้าแล้ว', bill_slip: 'แนบสลิปโอนเงิน', bill_untransferred: '⚠ ย้อนบิลเป็นรอโอน', approve_transfer_name: '⚠ ยืนยันโอนบัญชีชื่อไม่ตรง', void_bill: '⚠ ยกเลิกบิล', create_melt: 'หลอมก้อน', add_note: '📝 เพิ่มหมายเหตุ', create_sale: 'บันทึกการขาย', merge_melts: 'รวมก้อน', send_refinery: 'ส่งโรงสกัด', refinery_report: 'บันทึกผลวิเคราะห์', settle_refinery: 'สรุปขายโรงสกัด', cancel_refinery: '⚠ ยกเลิกการส่งโรงสกัด', sale_paid: 'รับเงินจากการขาย', cancel_sale: '⚠ ยกเลิกการขาย', add_sale_doc: 'แนบเอกสารขาย', cancel_melt: '⚠ ยกเลิกการหลอม', request_cancel: 'ขอยกเลิกบิล', reject_cancel: 'ไม่อนุมัติคำขอยกเลิก', withdraw_cancel: 'ถอนคำขอยกเลิก', save_setting: 'แก้การตั้งค่า', add_staff: 'เพิ่มพนักงาน', reset_pin: 'รีเซ็ต PIN', set_staff_active: 'เปิด/ปิดพนักงาน', change_pin: 'เปลี่ยน PIN', set_nickname: 'เปลี่ยนชื่อเล่น', register_device: 'ลงทะเบียนเครื่อง', setup_owner: 'ตั้งค่าร้าน' };
+  const A = { login: 'เข้าระบบ', logout: 'ออกจากระบบ', pin_wrong: '⚠ ใส่ PIN ผิด', create_bill: 'ทำบิลรับซื้อ', create_backup_key: 'ตั้งค่าสำรองข้อมูล', bill_transferred: 'โอนเงินให้ลูกค้าแล้ว', bill_slip: 'แนบสลิปโอนเงิน', bill_untransferred: '⚠ ย้อนบิลเป็นรอโอน', approve_transfer_name: '⚠ ยืนยันโอนบัญชีชื่อไม่ตรง', void_bill: '⚠ ยกเลิกบิล', create_melt: 'หลอมก้อน', add_note: '📝 เพิ่มหมายเหตุ', create_sale: 'บันทึกการขาย', merge_melts: 'รวมก้อน', send_refinery: 'ส่งโรงสกัด', refinery_report: 'บันทึกผลวิเคราะห์', settle_refinery: 'สรุปขายโรงสกัด', cancel_refinery: '⚠ ยกเลิกการส่งโรงสกัด', sale_paid: 'รับเงินจากการขาย', cancel_sale: '⚠ ยกเลิกการขาย', add_sale_doc: 'แนบเอกสารขาย', cancel_melt: '⚠ ยกเลิกการหลอม', request_cancel: 'ขอยกเลิกบิล', reject_cancel: 'ไม่อนุมัติคำขอยกเลิก', withdraw_cancel: 'ถอนคำขอยกเลิก', save_setting: 'แก้การตั้งค่า', add_staff: 'เพิ่มพนักงาน', reset_pin: 'รีเซ็ต PIN', set_staff_active: 'เปิด/ปิดพนักงาน', change_pin: 'เปลี่ยน PIN', set_nickname: 'เปลี่ยนชื่อเล่น', register_device: 'ลงทะเบียนเครื่อง', setup_owner: 'ตั้งค่าร้าน' };
   $('.main').innerHTML = `<h1 class="screen-title">ประวัติ <input type="date" id="adate" value="${auditDate}" max="${bkkDate()}"></h1>
     <div class="card list">${rows.map(r => `<div class="list-row ${/wrong|void/.test(r.action) ? 'warnrow' : ''}"><div><b>${esc(A[r.action] || r.action)}</b> <span class="muted sm">${esc(r.staff_code || '')} · เครื่อง ${esc(r.device_id || '-')}</span><br><span class="sm muted">${esc(r.detail ? Object.entries(r.detail).filter(([k, v]) => k !== 'value' && v != null).map(([k, v]) => `${k}: ${typeof v === 'object' ? '…' : v}`).join(' · ') : '')}</span></div><span class="muted sm">${thTime(r.at)}</span></div>`).join('') || '<p class="muted">ไม่มีรายการ</p>'}</div>`;
   $('#adate').onchange = (e) => { auditDate = e.target.value; renderAudit(); };
