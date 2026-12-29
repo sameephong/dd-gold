@@ -462,3 +462,9 @@ html.pen body *{pointer-events:none!important} html.pen #spc,html.pen #penTest{p
 .a4.dense{padding-top:9mm;padding-bottom:5mm} .a4.dense .sg.two .im.fp,.a4.dense .sg.two .im.fp img{height:22mm;max-height:22mm} .a4.dense .cs-s .im.fp,.a4.dense .cs-s .im.fp img{height:24mm;max-height:24mm} .a4.dense footer{margin-top:2mm}
 .a4 .xm{font-size:11pt;margin:.6mm 0 1mm} .a4 .xm>b{font-size:14pt} .a4 .xm span{margin-left:4mm} .a4 .xe{width:100%;border-collapse:collapse;table-layout:fixed} .a4 .xe td{border:.2mm solid #B9B1A0;text-align:center;font-size:7.5pt;line-height:1.3;padding:.4mm 0} .a4 .xe i{display:block;font-style:normal;font-size:7.5pt} .a4 .xe .on{font-weight:700;background:#F3EFE6}
 .a4 .keep{break-inside:avoid} .a4 .ref{margin-top:4mm;font-size:10pt;border-bottom:.25mm solid #CFC8BA;padding-bottom:1mm} .a4 .xb+.xb{border-top:0} .a4 .xb{box-decoration-break:clone}
+
+/* จ่ายแบบโอน v1.23.0 */
+.ac-b{margin:10px 0;display:block}.ac-bad{background:var(--bad-l);color:var(--bad)}
+.xf-r{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--line);text-align:right}.xf-r>span:first-child{color:var(--muted);flex:none}
+.pw-ph.xf-slip{height:auto;min-height:130px;margin:12px 0;padding:12px;text-align:center}.pw-ph.xf-slip img{width:auto;height:auto;max-width:100%;max-height:280px;object-fit:contain}
+.xf-img{display:block;max-width:100%;max-height:62vh;margin:10px auto;border-radius:10px}

@@ -97,7 +97,23 @@
       log(s, a.dev, 'create_bill', { bill_no: no, total: p_bill.total, customer: c.id_card });
       return { id: p_bill.id, bill_no: no };
     },
-    list_bills: ({ p_token, p_from, p_to }) => { auth(p_token); return db.bills.filter(b => { const d = bkkDate(b.created_at); return d >= p_from && d <= p_to; }).sort((a, b) => b.created_at.localeCompare(a.created_at)).map(b => ({ ...b, pending_cancel: db.cancel_requests.some(r => r.bill_id === b.id && r.status === 'pending') })); },
+    list_bills: ({ p_token, p_from, p_to }) => { auth(p_token); return db.bills.filter(b => { const d = bkkDate(b.created_at); return d >= p_from && d <= p_to; }).sort((a, b) => b.created_at.localeCompare(a.created_at)).map(({ transfer_slip, ...b }) => ({ ...b, has_slip: !!transfer_slip, pending_cancel: db.cancel_requests.some(r => r.bill_id === b.id && r.status === 'pending') })); },
+    mark_bill_transferred: ({ p_token, p_id, p_at, p_slip, p_by }) => {
+      const a = auth(p_token), b = db.bills.find(x => x.id === p_id); if (!b || b.status !== 'ok') err('NOT_FOUND'); if (!(Number(b.pay_transfer) > 0)) err('NO_TRANSFER');
+      if (p_slip && b.transfer_slip && p_slip !== b.transfer_slip && a.s.role !== 'owner') err('SLIP_EXISTS');
+      if (!b.transferred_at) { b.transferred_at = p_at || new Date().toISOString(); b.transferred_by = p_by || a.s.code; log(a.s, a.dev, 'bill_transferred', { bill_no: b.bill_no, total: b.pay_transfer }); }
+      if (p_slip) { b.transfer_slip = p_slip; b.slip_at = new Date().toISOString(); b.slip_by = p_by || a.s.code; log(a.s, a.dev, 'bill_slip', { bill_no: b.bill_no }); }
+      return { transferred_at: b.transferred_at, transferred_by: b.transferred_by, has_slip: !!b.transfer_slip };
+    },
+    unmark_bill_transferred: ({ p_token, p_id }) => { const a = owner(p_token), b = db.bills.find(x => x.id === p_id); if (!b || b.status !== 'ok') err('NOT_FOUND'); ['transferred_at', 'transferred_by', 'transfer_slip', 'slip_at', 'slip_by'].forEach(k => delete b[k]); log(a.s, a.dev, 'bill_untransferred', { bill_no: b.bill_no }); return true; },
+    get_bill_slip: ({ p_token, p_id }) => { auth(p_token); const b = db.bills.find(x => x.id === p_id); return b ? { img: b.transfer_slip || null, at: b.slip_at, by: b.slip_by } : null; },
+    list_transfer_todo: ({ p_token }) => { auth(p_token); return db.bills.filter(b => b.status === 'ok' && b.pay_account && (!b.transferred_at || !b.transfer_slip)).map(b => ({ id: b.id, bill_no: b.bill_no, created_at: b.created_at, name: b.customer.name, amount: b.pay_transfer, wait: !b.transferred_at })); },
+    approve_transfer_name: ({ p_token, p_code, p_pin, p_info }) => {
+      const a = auth(p_token); if (!((p_info || {}).reason || '').trim()) return { error: 'REASON_REQUIRED' };
+      const r = pinCheck(p_code, p_pin); if (r !== 'OK') return { error: r };
+      const o = db.staff.find(x => x.code === p_code.toUpperCase()); if (o.role !== 'owner') return { error: 'OWNER_ONLY' };
+      log(o, a.dev, 'approve_transfer_name', p_info); return { ok: true, code: o.code, at: new Date().toISOString() };
+    },
     find_customers: ({ p_token, p_q }) => {
       auth(p_token); const q = (p_q || '').trim().toLowerCase(); if (q.length < 2) return [];
       const byBill = new Set(db.bills.filter(b => b.bill_no.toLowerCase().includes(q)).map(b => b.customer_id));

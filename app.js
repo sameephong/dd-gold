@@ -4,7 +4,7 @@
 'use strict';
 const CFG = window.DD_CONFIG || {};
 const DEMO = !CFG.SUPABASE_URL;
-const APP_VERSION = '1.22.1';
+const APP_VERSION = '1.23.0';
 
 // ---------------------------------------------------------------- utils
 const $ = (s, el = document) => el.querySelector(s);
@@ -37,6 +37,7 @@ async function sha(text) {
 }
 
 const ERR = {
+  BAD_SLIP: 'รูปสลิปใช้ไม่ได้ ลองเลือกรูปอื่น', SLIP_EXISTS: 'บิลนี้มีสลิปแล้ว — เปลี่ยนได้เฉพาะเจ้าของ', NO_TRANSFER: 'บิลนี้ไม่มียอดโอน',
   BAD_SIGNATURE: 'รูปลายเซ็นใช้ไม่ได้ ลองเซ็นใหม่หรือเลือกรูปอื่น',
   PIN_WRONG: 'PIN ไม่ถูกต้อง', DEVICE_INVALID: 'เครื่องนี้ยังไม่ได้ลงทะเบียน หรือถูกยกเลิกแล้ว', SESSION_INVALID: 'หมดเวลาเข้าระบบ กรุณาเข้าระบบใหม่',
   OWNER_ONLY: 'เฉพาะเจ้าของเท่านั้น', NAME_REQUIRED: 'กรอกทั้งชื่อจริงและนามสกุล', PIN_WEAK: 'PIN ง่ายเกินไป เลือกตัวเลขอื่น', PIN_FORMAT: 'PIN ต้องเป็นตัวเลข 4 หลัก (เจ้าของ 6 หลัก)', PIN_FORMAT_6: 'PIN เจ้าของต้องเป็นตัวเลข 6 หลัก',
@@ -125,7 +126,7 @@ window.addEventListener('online', () => { setOnline(true); });
 window.addEventListener('offline', () => setOnline(false));
 
 let syncing = false;
-async function updatePending() { let all = []; try { all = await idb.all('bills'); } catch (e) { console.warn('idb', e); } S.pending = all.filter(b => !b.synced).length; renderStatus(); }
+async function updatePending() { let all = []; try { all = await idb.all('bills'); } catch (e) { console.warn('idb', e); } S.pending = all.filter(b => !b.synced || b.xfer).length; renderStatus(); }
 async function syncNow() {
   if (syncing) return;
   const tok = S.session && S.session.token;
@@ -136,18 +137,30 @@ async function syncNow() {
     for (const b of all) {
       try {
         const r = await api('create_bill', { p_token: tok, p_bill: b.payload });
-        b.synced = true; b.error = null; b.bill_no = r.bill_no; b.payload.bill_no = r.bill_no;
-        await idb.put('bills', b);
+        const cur = await idb.get('bills', b.id) || b;   // อ่านใหม่ เผื่อมีการกด "โอนแล้ว" ระหว่างส่ง
+        cur.synced = true; cur.error = null; cur.bill_no = r.bill_no; cur.payload.bill_no = r.bill_no;
+        await idb.put('bills', cur);
       } catch (e) {
         if (isNet(e)) break;
         if (e.message === 'SESSION_INVALID') { sessionExpired(); break; }
         b.error = errText(e); await idb.put('bills', b);
       }
     }
+    await pushTransfers(tok);
     await pushJobs();
   } finally { syncing = false; await updatePending(); if (S.screen === 'bills') renderBills(); }
 }
 setInterval(() => { if (S.pending) syncNow(); }, 20000);
+
+// "โอนแล้ว" ที่กดตอนบิลยังไม่ขึ้นระบบ/เน็ตหลุด: เก็บไว้กับบิลในเครื่องแล้วส่งตาม
+async function pushTransfers(tok) {
+  for (const b of (await idb.all('bills')).filter(b => b.synced && b.xfer)) {
+    const x = b.xfer;
+    try { await api('mark_bill_transferred', { p_token: tok, p_id: b.id, p_at: x.at, p_slip: x.slip || null, p_by: x.by }); }
+    catch (e) { if (isNet(e)) break; if (e.message === 'SESSION_INVALID') { sessionExpired(); break; } toast(`บันทึกการโอนบิล ${b.bill_no} ไม่ได้: ${errText(e)}`, 'err'); }
+    const cur = await idb.get('bills', b.id); if (cur) { delete cur.xfer; await idb.put('bills', cur); }
+  }
+}
 
 function sessionExpired() {
   if (S.session) S.session.token = null;
@@ -519,7 +532,7 @@ const JOB_DEST = { lump: '🔥 หลอมก่อนซื้อ', melt: 'ซ
 // ---------------------------------------------------------------- BUY
 function newBuy() {
   const first = (metalEntries()[0] || ['gold'])[0];
-  return { id: uuid(), opened_at: now().toISOString(), job_no: null, status: 'quoted', isNew: true, customer: null, items: [], cash: null, note: '', bank: '', fee: 0, entry: newEntry(first) };
+  return { id: uuid(), opened_at: now().toISOString(), job_no: null, status: 'quoted', isNew: true, customer: null, items: [], cash: null, note: '', acct: null, fee: 0, entry: newEntry(first) };
 }
 function newEntry(first) {
   first = first || (metalEntries()[0] || ['gold'])[0];
@@ -879,7 +892,7 @@ function confirmBill() {
     <label>รหัสพนักงาน<select id="cf_code">${people.map(p => `<option value="${esc(p.code)}" ${p.code === me().code ? 'selected' : ''}>${esc(p.code)}-${esc(p.nickname)}</option>`).join('')}</select></label>
     <input id="cf_pin" type="password" inputmode="numeric" maxlength="6" class="pin-input" autofocus autocomplete="off">
     <div id="cf_drawer"></div>
-    <div class="row end"><button class="btn ghost" onclick="closeModal()">กลับไปแก้</button><button class="btn gold" id="cf_ok">บันทึกและพิมพ์</button></div>`, { sticky: true });
+    <div class="row end"><button class="btn ghost" onclick="closeModal()">กลับไปแก้</button><button class="btn gold" id="cf_ok">${buyTotal() - (S.buy.cash == null ? buyTotal() : num(S.buy.cash)) > 0 ? 'บันทึก → ไปโอนเงิน' : 'บันทึกและพิมพ์'}</button></div>`, { sticky: true });
   showDrawerInConfirm(); drawSigBox();
   $('#cf_pin').onkeydown = (e) => { if (e.key === 'Enter') $('#cf_ok').click(); };
   $('#cf_ok').onclick = async (ev) => {
@@ -935,11 +948,11 @@ function jobToServer(B, logStatus) {
   const est = B.items.reduce((t, i) => t + num(i.pre_amount != null ? i.pre_amount : i.amount), 0);
   return { id: B.id, job_no: B.job_no, status: B.status, customer: B.customer, est_total: est, final_total: ['priced', 'done'].includes(B.status) ? buyTotalOf(B) : null,
     fee: num(B.fee), created_at: B.created_at, updated_at: B.updated_at, log_status: logStatus || '',
-    data: { ret_sign: B.ret_sign || undefined, consent: B.consent || undefined, items: B.items, cash: B.cash, note: B.note, bank: B.bank, melt_note: B.melt_note || '', measured_at: B.measured_at || null } };
+    data: { ret_sign: B.ret_sign || undefined, consent: B.consent || undefined, items: B.items, cash: B.cash, note: B.note, acct: B.acct || undefined, melt_note: B.melt_note || '', measured_at: B.measured_at || null } };
 }
 function jobFromServer(j) {
   const d = j.data || {};
-  return { ret_sign: d.ret_sign || null, consent: d.consent || null, id: j.id, job_no: j.job_no, status: j.status, customer: j.customer, items: d.items || [], cash: d.cash == null ? null : d.cash, note: d.note || '', bank: d.bank || '',
+  return { ret_sign: d.ret_sign || null, consent: d.consent || null, id: j.id, job_no: j.job_no, status: j.status, customer: j.customer, items: d.items || [], cash: d.cash == null ? null : d.cash, note: d.note || '', acct: d.acct || null,
     melt_note: d.melt_note || '', measured_at: d.measured_at || null, fee: num(j.fee), created_at: j.created_at, updated_at: j.updated_at, bill_no: j.bill_no,
     updated_by: j.updated_by, created_by: j.created_by, entry: newEntry() };
 }
@@ -995,7 +1008,7 @@ async function renderBoard(quiet) {
       : `${esc(it.map(i => i.kind).filter(Boolean).join('+') || 'รายการ')} ${gram(w)} ก. · เบื้องต้น ${money(it.reduce((t, i) => t + num(i.pre_amount != null ? i.pre_amount : i.amount), 0))}`;
     return `<button class="jrow" data-job="${esc(j.id)}"><span class="jno">${esc(j.job_no || '')}</span><span class="jd"><b>${esc((j.customer || {}).name || 'ยังไม่มีผู้ขาย')}</b><small>${desc}</small></span>${jobPill(j.status)}${loadLocalJobs()[j.id] ? '<span class="jsync" title="ยังไม่ส่งขึ้นระบบ">⟳</span>' : ''}</button>`;
   };
-  shell('รับซื้อ', `
+  shell('รับซื้อ', `<div id="xfTodo"></div>
     ${stale ? `<div class="banner warn">ราคายังไม่ได้อัปเดตวันนี้ ${isOwner() ? '<button class="btn sm" id="setTodayPrice">ตั้งราคาวันนี้</button>' : '— แจ้งเจ้าของ'}</div>` : ''}
     ${S.jobsUnavailable ? '<div class="banner warn">กระดานงานยังไม่พร้อม — รัน schema.sql ตัวใหม่ใน Supabase (ระหว่างนี้งานเก็บไว้ในเครื่องนี้)</div>' : ''}
     <div class="card"><div class="card-h"><h2>งานรับซื้อ</h2><button class="btn gold" id="jbNew">+ งานใหม่</button></div>
@@ -1003,7 +1016,7 @@ async function renderBoard(quiet) {
       <p class="muted sm" style="margin-top:8px">ขั้นตอน: ${['quoted', 'melting', 'melted', 'priced', 'done'].map(jobPill).join(' → ')}</p></div>
     ${closed.length ? `<div class="card"><div class="card-h"><h2>ปิดแล้ววันนี้</h2><span class="muted sm">${closed.length} งาน</span></div><div class="jlist">${closed.map(line).join('')}</div></div>` : ''}`);
   const stp = $('#setTodayPrice'); if (stp) stp.onclick = dailyPriceModal;
-  $('#jbNew').onclick = newJob;
+  $('#jbNew').onclick = newJob; loadXfTodo();
   $$('[data-job]').forEach(b => b.onclick = () => openJob(b.dataset.job));
   if (!quiet) loadJobs().then(() => { if (S.screen === 'buy' && S.buyView === 'board' && !$('#modal')) renderBoard(true); });
 }
@@ -1061,7 +1074,7 @@ function renderJobStage() {
     <div class="card"><div class="card-h"><h2>ลูกค้ารับเงินแบบไหน</h2></div>
       <div class="row"><button class="btn ghost grow ${cash === total ? 'on' : ''}" data-pay="cash">เงินสดทั้งหมด</button><button class="btn ghost grow ${!cash ? 'on' : ''}" data-pay="transfer">โอนทั้งหมด</button></div>
       <div class="grid2"><label>เงินสด<input id="cash" inputmode="decimal" value="${cash ? cash : ''}" placeholder="0"></label><label>โอน<input id="transfer" inputmode="decimal" value="${transfer ? transfer : ''}" placeholder="0"></label></div>
-      <label id="bankWrap" style="${transfer ? '' : 'display:none'}">บัญชีรับโอนของลูกค้า<input id="bank" value="${esc(B.bank || '')}" placeholder="ธนาคาร · เลขบัญชี · ชื่อบัญชี"></label>
+      <div id="bankWrap" style="${transfer ? '' : 'display:none'}">${acctHtml(B)}</div>
       <label>หมายเหตุ<input id="note" value="${esc(B.note)}" placeholder="ไม่บังคับ"></label>
       <div id="cf_drawer"></div>
       <div class="row">${lumps.length ? '<button class="btn ghost grow danger-t" id="jbReturn">ลูกค้าไม่ตกลง → คืนก้อนทอง</button>' : '<button class="btn ghost grow danger-t" id="jbDecline">✕ ลูกค้าไม่ขาย</button>'}</div>
@@ -1108,16 +1121,170 @@ function renderJobStage() {
     $$('[data-pay]').forEach(b => b.onclick = () => { B.cash = b.dataset.pay === 'cash' ? total() : 0; renderBuy(); });
     $('#cash').oninput = (ev) => { B.cash = Math.min(num(ev.target.value), total()); $('#transfer').value = total() - B.cash || ''; $('#bankWrap').style.display = total() - B.cash ? '' : 'none'; showDrawerInConfirm(); };
     $('#transfer').oninput = (ev) => { const t = Math.min(num(ev.target.value), total()); B.cash = total() - t; $('#cash').value = B.cash || ''; $('#bankWrap').style.display = t ? '' : 'none'; showDrawerInConfirm(); };
-    $('#bank').oninput = (ev) => { B.bank = ev.target.value; };
+    bindAcct(B);
     $('#note').oninput = (ev) => { B.note = ev.target.value; };
     showDrawerInConfirm();
     on('jbReview', async () => {
       if (!B.customer) return toast('ยังไม่มีผู้ขาย', 'err');
       const t = total(), cash = B.cash == null ? t : Math.min(num(B.cash), t);
-      if (t - cash > 0 && !String(B.bank || '').trim()) return toast('ใส่บัญชีรับโอนของลูกค้า', 'err');
+      if (t - cash > 0) { const why = acctProblem(B); if (why) { showAcctCheck(B, true); return toast(why, 'err'); } }
       await saveJob(B, ''); reviewOverlay(B);
     });
   }
+}
+// ---------------------------------------------------------------- จ่ายแบบโอน: บัญชีผู้รับ · โอนแล้ว · สลิป
+const BANKS = ['กสิกรไทย', 'ไทยพาณิชย์', 'กรุงเทพ', 'กรุงไทย', 'กรุงศรีอยุธยา', 'ทหารไทยธนชาต (ttb)', 'ออมสิน', 'ธ.ก.ส.', 'อาคารสงเคราะห์ (ธอส.)', 'ยูโอบี', 'ซีไอเอ็มบี ไทย', 'เกียรตินาคินภัทร', 'ทิสโก้', 'แลนด์ แอนด์ เฮ้าส์', 'ไทยเครดิต', 'อิสลามแห่งประเทศไทย', 'พร้อมเพย์'];
+const acctDigits = (a) => String((a && a.no) || '').replace(/\D/g, '');
+const acctNo = (a) => { const d = acctDigits(a); return a && a.bank !== 'พร้อมเพย์' && d.length === 10 ? `${d.slice(0, 3)}-${d[3]}-${d.slice(4, 9)}-${d[9]}` : d; };
+const acctText = (a) => a ? [a.bank, acctNo(a), (a.name || '').trim()].filter(Boolean).join(' ') : '';
+const xfLine = (b) => b.transferred_at ? `✓ โอนแล้ว ${thDateTime(b.transferred_at)}` : 'รอโอน (ยังไม่ได้ยืนยันการโอน)';
+const xfPill = (b) => !b || !b.pay_account || b.status === 'void' ? '' : !b.transferred_at ? ' <span class="pill warn">รอโอน</span>' : b.has_slip ? ` <span class="pill ok">โอนแล้ว ${thTime(b.transferred_at)}</span>` : ' <span class="pill ok">โอนแล้ว</span> <span class="pill warn">ยังไม่มีสลิป</span>';
+// เทียบชื่อบัญชีกับชื่อบนบัตร: ok = ตรง · part = ชื่อตรง นามสกุลย่อ (แอปธนาคารมักแสดงแค่นี้) · no = ไม่ตรง
+function matchName(a, c) {
+  const cl = (x) => String(x || '').toLowerCase().normalize('NFC').replace(/[*.,\-_]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const strip = (x) => String(x || '').trim().replace(/^(ว่าที่\s*ร\.?\s*[ตทอ]\.?|เด็กชาย|เด็กหญิง|นางสาว|นาง|นาย|น\.\s*ส\.|ด\.\s*[ชญ]\.|(?:mrs|miss|mr|ms)(?:\.|\s))\s*/i, '');
+  const forms = (x) => Array.from(new Set([cl(strip(x)), cl(x)])).filter(Boolean);
+  const A = forms(a), C = [...forms(c && c.name), ...forms(c && c.name_en)];
+  if (!A.length || !C.length) return '';
+  const j = (x) => x.replace(/ /g, '');
+  if (A.some(x => C.some(y => j(x) === j(y)))) return 'ok';
+  if (A.some(x => C.some(y => { const p = x.split(' '), q = y.split(' '); return p.length > 1 && q.length > 1 && p[0].length > 1 && p[0] === q[0] && [q.slice(1).join(''), q.slice(1).join('').replace(/^[เแโใไ]/, '')].some(z => z.startsWith(p.slice(1).join(''))); }))) return 'part';
+  return 'no';
+}
+const acctKey = (B) => [acctDigits(B.acct), (B.acct.name || '').trim(), (B.customer || {}).id_card].join('|');
+const acctApproved = (B) => !!(B.acct && B.acct.ok && B.acct.ok.key === acctKey(B));
+function acctProblem(B) {
+  const a = B.acct || {}, d = acctDigits(a);
+  if (!a.bank) return 'เลือกธนาคารของลูกค้า';
+  if (!d) return 'ใส่เลขบัญชีของลูกค้า';
+  if (a.bank === 'พร้อมเพย์' ? ![10, 13, 15].includes(d.length) : d.length < 10 || d.length > 15) return a.bank === 'พร้อมเพย์' ? 'เลขพร้อมเพย์ต้องเป็นเบอร์โทร 10 หลัก หรือเลขบัตร 13 หลัก' : 'เลขบัญชีไม่ครบ ตรวจจำนวนหลักอีกครั้ง';
+  if (!(a.name || '').trim()) return 'ใส่ชื่อบัญชีของลูกค้า';
+  if (matchName(a.name, B.customer) === 'no' && !acctApproved(B)) return 'ชื่อบัญชีไม่ตรงกับผู้ขาย — ต้องให้เจ้าของยืนยันก่อน';
+  return '';
+}
+function acctForBill(B) {
+  const a = B.acct || {}, o = acctApproved(B) ? a.ok : null;
+  return { bank: a.bank || '', no: acctNo(a), name: (a.name || '').trim(), match: matchName(a.name, B.customer), ...(o ? { ok_by: o.code, ok_at: o.at, reason: o.reason } : {}) };
+}
+function acctHtml(B) {
+  const a = B.acct || {};
+  return `<div class="grid2"><label>ธนาคาร *<select id="acBank"><option value="">— เลือก —</option>${BANKS.map(x => `<option ${a.bank === x ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
+      <label>เลขบัญชี / พร้อมเพย์ *<input id="acNo" inputmode="numeric" maxlength="24" autocomplete="off" value="${esc(a.no || '')}"></label></div>
+    <label>ชื่อบัญชี * <span class="muted sm">(ตามที่แอปธนาคารแสดง)</span><input id="acName" maxlength="100" autocomplete="off" value="${esc(a.name || '')}"></label>
+    ${B.customer ? '<button class="btn ghost sm" id="acSame" type="button">ใช้ชื่อตามบัตร</button>' : ''}
+    <div id="acChk"></div>`;
+}
+function showAcctCheck(B, force) {
+  const el = $('#acChk'); if (!el) return;
+  const a = B.acct || {}, m = matchName(a.name, B.customer), nm = esc((B.customer || {}).name || '');
+  if (!m) { el.innerHTML = force && !(a.name || '').trim() ? '<div class="banner warn ac-b">ใส่ชื่อบัญชีก่อน</div>' : ''; return; }
+  if (m === 'ok') { el.innerHTML = '<div class="banner ok ac-b">✓ ชื่อบัญชีตรงกับชื่อบนบัตรประชาชน</div>'; return; }
+  if (m === 'part') { el.innerHTML = `<div class="banner ok ac-b">✓ ชื่อตรง นามสกุลขึ้นต้นตรงกัน — ดูในแอปธนาคารอีกครั้ง (บนบัตร: ${nm})</div>`; return; }
+  if (acctApproved(B)) { el.innerHTML = `<div class="banner warn ac-b">ชื่อไม่ตรงกับผู้ขาย · ${esc(a.ok.code)} ยืนยันแล้ว: ${esc(a.ok.reason)}</div>`; return; }
+  el.innerHTML = `<div class="banner ac-b ac-bad"><div><b>⚠️ ชื่อบัญชีไม่ตรงกับผู้ขาย</b><br>บนบัตร: ${nm}<br>ควรโอนเข้าบัญชีของผู้ขายเท่านั้น</div></div>
+    <button class="btn ghost block" id="acOwner" type="button">จำเป็นต้องโอนบัญชีนี้ → ให้เจ้าของยืนยัน</button>`;
+  $('#acOwner').onclick = () => acctApprove(B);
+}
+function bindAcct(B) {
+  if (!$('#acBank')) return;
+  let t; const set = (k, v) => { B.acct = { ...(B.acct || {}), [k]: v }; clearTimeout(t); t = setTimeout(() => showAcctCheck(B), 250); };
+  $('#acBank').onchange = (e) => set('bank', e.target.value);
+  $('#acNo').oninput = (e) => set('no', e.target.value);
+  $('#acName').oninput = (e) => set('name', e.target.value);
+  if ($('#acSame')) $('#acSame').onclick = () => { const v = (B.customer || {}).name || ''; $('#acName').value = v; set('name', v); };
+  showAcctCheck(B);
+}
+function acctApprove(B) {
+  if (!S.online || !S.session.token) return toast('ต้องออนไลน์เพื่อให้เจ้าของยืนยัน', 'err');
+  const owners = S.staffList.filter(s => s.role === 'owner'), a = B.acct || {};
+  modal(`<h2>โอนเข้าบัญชีที่ชื่อไม่ตรง</h2>
+    <p>ผู้ขาย <b>${esc((B.customer || {}).name || '')}</b><br>ชื่อบัญชี <b>${esc(a.name || '')}</b><br><span class="muted">${esc(a.bank || '')} ${esc(acctNo(a))}</span></p>
+    <label>เหตุผล *<input id="aaWhy" maxlength="200" placeholder="เช่น บัญชีลูกชาย ผู้ขายยินยอม" autofocus></label>
+    <label>เจ้าของที่ยืนยัน<select id="aaCode">${owners.map(o => `<option value="${esc(o.code)}" ${o.code === me().code ? 'selected' : ''}>${esc(o.code)}-${esc(o.nickname)}</option>`).join('')}</select></label>
+    <label>PIN เจ้าของ<input id="aaPin" type="password" inputmode="numeric" maxlength="6" class="pin-input" autocomplete="off"></label>
+    <p class="muted sm">บันทึกชื่อผู้ยืนยันและเหตุผลไว้ในประวัติ · ถ้าแก้เลขบัญชีหรือชื่อ ต้องยืนยันใหม่</p>
+    <div class="row end"><button class="btn ghost" onclick="closeModal()">กลับ</button><button class="btn danger" id="aaOk">ยืนยันให้โอนบัญชีนี้</button></div>`, { sticky: true });
+  $('#aaPin').onkeydown = (e) => { if (e.key === 'Enter') $('#aaOk').click(); };
+  $('#aaOk').onclick = async (ev) => {
+    const reason = $('#aaWhy').value.trim(); if (!reason) return toast('ใส่เหตุผล', 'err');
+    if (!$('#aaPin').value) return toast('ให้เจ้าของใส่ PIN', 'err');
+    const key = acctKey(B); busy(ev.target, true);
+    try {
+      const r = await api('approve_transfer_name', { p_token: S.session.token, p_code: $('#aaCode').value, p_pin: $('#aaPin').value, p_info: { job_no: B.job_no, seller: (B.customer || {}).name, account_name: a.name, reason } });
+      B.acct = { ...B.acct, ok: { key, code: r.code, at: r.at, reason } }; closeModal(); showAcctCheck(B); toast('เจ้าของยืนยันแล้ว');
+    } catch (e) { busy(ev.target, false); toast(errText(e), 'err'); if ($('#aaPin')) $('#aaPin').value = ''; }
+  };
+}
+// บันทึกโอนแล้ว/สลิป · คืน true ถ้าขึ้นระบบแล้ว, false ถ้าเก็บรอส่ง
+async function sendTransfer(b, slip) {
+  const at = b.transferred_at || now().toISOString(), rec = await idb.get('bills', b.id).catch(() => null);
+  const queue = async () => { const cur = await idb.get('bills', b.id); cur.xfer = { at, by: me().code, slip: slip || (cur.xfer || {}).slip || null }; await idb.put('bills', cur); b.transferred_at = at; b.has_slip = !!cur.xfer.slip; await updatePending(); syncNow(); return false; };
+  if (rec && !rec.synced) return queue();
+  try {
+    const r = await api('mark_bill_transferred', { p_token: S.session.token, p_id: b.id, p_at: at, p_slip: slip || null, p_by: me().code });
+    b.transferred_at = r.transferred_at; b.has_slip = r.has_slip; return true;
+  } catch (e) { if (rec && (isNet(e) || e.message === 'SESSION_INVALID')) return queue(); throw e; }
+}
+function transferModal(b, staff, first) {
+  const a = b.pay_account || {}, done = !!b.transferred_at; let slip = null;
+  const w = modal(`<div class="card-h"><h2>${done ? 'แนบสลิป' : 'โอนเงินให้ลูกค้า'}</h2><span>${xfPill(b)}</span></div>
+    <div class="total-box"><span>ยอดโอน · บิล ${esc(b.bill_no)}</span><b>${money(b.pay_transfer)}</b><small>บาท</small></div>
+    <div class="xf-r"><span>ธนาคาร</span><b>${esc(a.bank)}</b></div>
+    <div class="xf-r"><span>เลขบัญชี</span><span><b>${esc(a.no)}</b> <button class="btn ghost sm" id="xfCopy">คัดลอก</button></span></div>
+    <div class="xf-r"><span>ชื่อบัญชี</span><b>${esc(a.name)}</b></div>
+    ${a.ok_by ? `<div class="banner warn ac-b">ชื่อไม่ตรงกับผู้ขาย (${esc((b.customer || {}).name || '')}) · ${esc(a.ok_by)} ยืนยัน: ${esc(a.reason || '')}</div>` : ''}
+    ${done ? '' : '<p class="muted sm">โอนในแอปธนาคาร ตรวจชื่อผู้รับและยอดให้ตรงก่อนกดโอน แล้วค่อยกดปุ่มด้านล่าง</p>'}
+    <label class="pw-ph xf-slip" id="xfBox"><span>📎 <b>แนบรูปสลิป</b><br><small>เลือกรูป หรือกด Ctrl+V วางรูป · ไม่มีตอนนี้ก็แนบทีหลังได้ จากคอมหรือมือถือ</small></span><input type="file" accept="image/*" id="xfFile" hidden></label>
+    <button class="btn gold block xl" id="xfOk" ${done ? 'disabled' : ''}>${done ? 'บันทึกสลิป' : first ? '✓ โอนแล้ว → พิมพ์ใบรับซื้อ' : '✓ โอนแล้ว'}</button>
+    <div class="row">${first ? '<button class="btn ghost grow" id="xfPrint">พิมพ์ใบก่อน (ขึ้นว่ารอโอน)</button>' : ''}<button class="btn ghost grow" id="xfLater">${done ? 'ปิด' : 'โอนทีหลัง'}</button></div>`, { sticky: true });
+  const take = async (f) => {
+    if (!f) return;
+    try { slip = await compressImage(f, 1400, .8); } catch (e) { return toast(ERR.BAD_SLIP, 'err'); }
+    const sp = $('#xfBox span'); if (!w.isConnected || !sp) return; sp.innerHTML = `<img src="${slip}" alt="สลิป">`; $('#xfOk').disabled = false;
+  };
+  const onPaste = (e) => { if (!w.isConnected) return document.removeEventListener('paste', onPaste); const f = Array.from((e.clipboardData || {}).files || []).find(x => x.type.startsWith('image/')); if (f) { e.preventDefault(); take(f); } };
+  document.addEventListener('paste', onPaste);
+  $('#xfFile').onchange = (e) => take(e.target.files[0]);
+  $('#xfCopy').onclick = async () => { try { await navigator.clipboard.writeText(acctDigits(a)); toast('คัดลอกเลขบัญชีแล้ว'); } catch (e) { toast('คัดลอกไม่ได้ — พิมพ์เลขเอง', 'err'); } };
+  const refresh = () => { if (S.screen === 'bills') renderBills(); else if (S.screen === 'buy' && S.buyView === 'board') loadXfTodo(); };
+  $('#xfLater').onclick = () => { closeModal(); if (first) toast('บิลนี้ขึ้นป้าย "รอโอน" ไว้ในหน้า สรุปวันนี้', 'warn'); refresh(); };
+  if ($('#xfPrint')) $('#xfPrint').onclick = () => printReceipt(b, staff);
+  $('#xfOk').onclick = async (ev) => {
+    busy(ev.target, true);
+    try {
+      const ok = await sendTransfer(b, slip); closeModal();
+      toast(ok ? (done ? 'แนบสลิปแล้ว' : slip ? 'บันทึกโอนแล้ว พร้อมสลิป' : 'บันทึกโอนแล้ว — อย่าลืมแนบสลิป') : 'บันทึกโอนแล้วในเครื่องนี้ จะส่งขึ้นระบบให้เอง');
+      if (first) printReceipt(b, staff); refresh();
+    } catch (e) { busy(ev.target, false); toast(errText(e), 'err'); }
+  };
+}
+async function slipView(b, staff) {
+  let r; try { r = await api('get_bill_slip', { p_token: S.session.token, p_id: b.id }); } catch (e) { return toast(errText(e), 'err'); }
+  if (!r || !r.img) return toast('บิลนี้ยังไม่มีสลิป', 'warn');
+  modal(`<h2>สลิปโอนเงิน ${esc(b.bill_no)}</h2><p class="muted sm">โอน ${money(b.pay_transfer)} บาท · ${esc(acctText(b.pay_account))}<br>${esc(xfLine(b))}${b.transferred_by ? ' โดย ' + esc(b.transferred_by) : ''} · แนบ ${esc(thDateTime(r.at))} โดย ${esc(r.by || '')}</p>
+    <img class="xf-img" src="${esc(r.img)}" alt="สลิปโอนเงิน">
+    <div class="row end">${isOwner() ? '<label class="btn ghost">เปลี่ยนสลิป<input type="file" accept="image/*" id="svFile" hidden></label>' : ''}<button class="btn" onclick="closeModal()">ปิด</button></div>`);
+  if ($('#svFile')) $('#svFile').onchange = async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    try { await sendTransfer(b, await compressImage(f, 1400, .8)); toast('เปลี่ยนสลิปแล้ว'); slipView(b, staff); } catch (x) { toast(x.message ? errText(x) : ERR.BAD_SLIP, 'err'); }
+  };
+}
+// แถบเตือน: บิลที่รอโอน / โอนแล้วแต่ยังไม่มีสลิป (ทุกวัน)
+async function loadXfTodo() {
+  const el = $('#xfTodo'); if (!el || !S.online || !S.session || !S.session.token) return;
+  let l; try { l = await api('list_transfer_todo', { p_token: S.session.token }); } catch (e) { return; }
+  if (!el.isConnected || !Array.isArray(l)) return;
+  const q = (await idb.all('bills').catch(() => [])).filter(r => r.xfer).map(r => r.id); l = l.filter(x => !q.includes(x.id));
+  const wait = l.filter(x => x.wait), ns = l.filter(x => !x.wait);
+  el.innerHTML = l.length ? `<div class="banner warn"><span>${wait.length ? `⏳ รอโอนให้ลูกค้า ${wait.length} บิล · ${money(wait.reduce((t, x) => t + num(x.amount), 0))} บาท` : ''}${wait.length && ns.length ? '<br>' : ''}${ns.length ? `📎 ยังไม่มีสลิป ${ns.length} บิล` : ''}</span> <button class="btn sm" id="xfSee">ดู</button></div>` : '';
+  if (l.length) $('#xfSee').onclick = () => {
+    modal(`<h2>รอโอน / รอสลิป</h2><div class="list">${l.map((x, i) => `<button class="list-row" data-xf="${i}"><div><b>${esc(x.bill_no)}</b> <span class="muted sm">${esc(thDateTime(x.created_at))}</span><br><span class="sm">${esc(x.name || '')}</span></div><div class="right"><b>${money(x.amount)}</b><br><span class="pill warn">${x.wait ? 'รอโอน' : 'ยังไม่มีสลิป'}</span></div></button>`).join('')}</div>
+      <div class="row end"><button class="btn ghost" onclick="closeModal()">ปิด</button></div>`);
+    $$('[data-xf]').forEach(bt => bt.onclick = async () => {
+      const x = l[+bt.dataset.xf], d = bkkDate(x.created_at);
+      try { const b = (await api('list_bills', { p_token: S.session.token, p_from: d, p_to: d })).find(y => y.id === x.id); if (!b) return toast(ERR.NOT_FOUND, 'err'); transferModal(b, S.staffList.find(s => s.code === b.staff_code)); } catch (e) { toast(errText(e), 'err'); }
+    });
+  };
 }
 // จอเต็มให้ลูกค้าดูผลก่อน/หลังหลอม (ไม่มีราคา)
 function customerCompare(B) {
@@ -1209,7 +1376,7 @@ function reviewOverlay(B) {
           : `<tr><td>น้ำหนัก · %</td><td></td><td><b>${gram(it.weight)} ก. · ${esc(it.pct)}%</b></td></tr>`}
         <tr><td>ราคา</td><td></td><td><b>${money(it.amount)}</b></td></tr>`).join('')}
       <tr class="tot"><td>ราคารับซื้อ</td><td></td><td>${money(t)} บาท</td></tr>
-      ${cash ? `<tr><td>รับเงินสด</td><td></td><td>${money(cash)}</td></tr>` : ''}${tr ? `<tr><td>รับโอน (${esc(B.bank || '')})</td><td></td><td>${money(tr)}</td></tr>` : ''}</tbody></table>
+      ${cash ? `<tr><td>รับเงินสด</td><td></td><td>${money(cash)}</td></tr>` : ''}${tr ? `<tr><td>รับโอน (${esc(acctText(B.acct))})</td><td></td><td>${money(tr)}</td></tr>` : ''}</tbody></table>
       ${rc.consent ? `<div class="rv-note">${esc(rc.consent)}</div>` : ''}
     </div>
     <div class="sp-bar"><button class="btn ghost" id="rvNo">ยังไม่ตกลง</button><button class="btn gold grow" id="rvOk">✍️ ตรวจแล้ว ${signMode() === 'off' ? 'ยืนยัน' : 'เซ็นชื่อยืนยัน'}</button></div>`;
@@ -1379,18 +1546,19 @@ async function saveBill(staffCode, sg) {
     signature: B.signature || null, signed_at: B.signed_at || null, staff_name: staffFull(staffCode) || null,
     staff_signature: sg ? sg.img : null, staff_signed_at: sg ? sg.at : null,
     consent: B.consent || null,
-    job_id: B.job_no ? B.id : null, job_no: B.job_no || null, pay_bank: total - cash > 0 ? (B.bank || null) : null
+    job_id: B.job_no ? B.id : null, job_no: B.job_no || null, pay_bank: total - cash > 0 ? (acctText(B.acct) || null) : null, pay_account: total - cash > 0 ? acctForBill(B) : null
   };
   const rec = { id: B.id, bill_no: payload.bill_no, created_at: created, synced: false, payload };
   await idb.put('bills', rec);
   const staff = S.staffList.find(s => s.code === staffCode) || me();
   closeModal();
-  printReceipt(payload, staff);
+  if (!payload.pay_account) printReceipt(payload, staff);
   toast(`บันทึกบิล ${payload.bill_no} แล้ว`);
   if (B.job_no) { B.status = 'done'; B.bill_no = payload.bill_no; const l = loadLocalJobs(); delete l[B.id]; store('dd_jobs_local', l); upsertJobList(B); }
   S.buy = null; S.buyView = 'board'; S.buyStep = 1;
   await updatePending(); syncNow();
   renderBuy();
+  if (payload.pay_account) transferModal(payload, staff, true);   // แบบโอน: โอนก่อน แล้วค่อยพิมพ์ใบ
 }
 
 // ---------------------------------------------------------------- receipt (58mm)
@@ -1425,7 +1593,7 @@ function receiptHtml(b, staff, copyLabel) {
     <div class="r-row r-b r-l"><span>รวมเงิน</span><span>${money(b.total)} บาท</span></div>
     <div class="r-row r-s"><span>น้ำหนักรวม</span><span>${gram(b.items.reduce((s, i) => s + num(i.weight), 0))} ก.</span></div>
     ${b.pay_cash ? `<div class="r-row"><span>รับเงินสด</span><span>${money(b.pay_cash)}</span></div>` : ''}
-    ${b.pay_transfer ? `<div class="r-row"><span>รับโอน</span><span>${money(b.pay_transfer)}</span></div>${b.pay_bank ? `<div class="r-s">โอนเข้า ${esc(b.pay_bank)}</div>` : ''}` : ''}
+    ${b.pay_transfer ? `<div class="r-row"><span>รับโอน</span><span>${money(b.pay_transfer)}</span></div>${b.pay_bank ? `<div class="r-s">โอนเข้า ${esc(b.pay_bank)}</div>` : ''}${b.pay_account ? `<div class="r-s r-b">${esc(xfLine(b))}</div>` : ''}` : ''}
     ${b.note ? `<div class="r-s">หมายเหตุ: ${esc(b.note)}</div>` : ''}
     <div class="r-hr"></div>
     ${meltConsent(b) ? `<div class="r-b">1. ยินยอมให้ฝน/หลอม (ก่อนหลอม)</div><div class="r-sigimg${isFinger(b.consent.melt.img) ? ' fp' : ''}"><img src="${b.consent.melt.img}" alt=""></div><div class="r-sign r-signed"><span>ลงชื่อ</span><i></i><span>ลูกค้า</span></div><div class="r-c r-s">${esc(thDateTime(b.consent.melt.at))}</div><div class="r-hr"></div><div class="r-b">2. ยินยอมขาย (หลังหลอม)</div>` : ''}
@@ -1482,7 +1650,7 @@ function receiptA4(b, staff, copyLabel) {
     <table class="it"><thead>${hasPre ? `<tr><th rowspan="2">#</th><th rowspan="2" class="l">รายการ</th><th colspan="2">น้ำหนัก (กรัม)</th><th colspan="2">${gold ? '% ทอง' : '%'}</th><th rowspan="2">บาท/กรัม</th><th rowspan="2">เป็นเงิน (บาท)</th></tr><tr><th>ก่อนหลอม</th><th>หลังหลอม</th><th>ก่อนหลอม</th><th>หลังหลอม</th></tr>`
       : `<tr><th>#</th><th class="l">รายการ</th><th>น้ำหนัก (กรัม)</th><th>${gold ? '% ทอง' : '%'}</th><th>บาท/กรัม</th><th>เป็นเงิน (บาท)</th></tr>`}</thead><tbody>${b.items.map(row).join('')}</tbody></table>
     ${b.items.map((it, i) => xrayBlock(b, it, i)).join('')}
-    <div class="sum"><div><p>น้ำหนักรวม <b>${gram(b.items.reduce((t, i) => t + num(i.weight), 0))} กรัม</b></p>${b.pay_cash ? `<p>รับเงินสด <b>${money(b.pay_cash)}</b> บาท</p>` : ''}${b.pay_transfer ? `<p>รับโอน <b>${money(b.pay_transfer)}</b> บาท</p>${b.pay_bank ? `<p>โอนเข้า ${esc(b.pay_bank)}</p>` : ''}` : ''}${b.note ? `<p>หมายเหตุ: ${esc(b.note)}</p>` : ''}</div>
+    <div class="sum"><div><p>น้ำหนักรวม <b>${gram(b.items.reduce((t, i) => t + num(i.weight), 0))} กรัม</b></p>${b.pay_cash ? `<p>รับเงินสด <b>${money(b.pay_cash)}</b> บาท</p>` : ''}${b.pay_transfer ? `<p>รับโอน <b>${money(b.pay_transfer)}</b> บาท</p>${b.pay_account ? `<p>${esc(b.pay_account.bank)} ${esc(b.pay_account.no)}</p><p>ชื่อบัญชี ${esc(b.pay_account.name)}</p><p><b>${esc(xfLine(b))}</b></p>` : b.pay_bank ? `<p>โอนเข้า ${esc(b.pay_bank)}</p>` : ''}` : ''}${b.note ? `<p>หมายเหตุ: ${esc(b.note)}</p>` : ''}</div>
       <div class="tt"><span>รวมเงินที่จ่ายลูกค้า</span><b>${money(b.total, 2)}</b><i>(${bahtText(b.total)})</i></div></div>
     <div class="keep">${b.items.length > 1 ? `<p class="ref">ใบรับซื้อเลขที่ <b>${esc(b.bill_no)}</b> · ผู้ขาย <b>${esc(c.name)}</b> · ${b.items.length} รายการ รวม <b>${money(b.total, 2)}</b> บาท</p>` : ''}
     ${consentBlock(b)}${meltConsent(b) ? '<h3 class="cs-two">2. ยินยอมขาย <span>เซ็นหลังหลอมและตกลงราคา</span></h3>' : ''}${rc.consent ? `<p class="cons">${esc(rc.consent)}</p>` : ''}
@@ -1577,7 +1745,7 @@ async function receiptCanvas(b, staff, copyLabel) {
   HR(); LR('รวมเงิน', money(b.total) + ' บาท', { s: 28, b: 1 });
   LR('น้ำหนักรวม', gram(b.items.reduce((s, i) => s + num(i.weight), 0)) + ' ก.', { s: 20 });
   if (b.pay_cash) LR('รับเงินสด', money(b.pay_cash));
-  if (b.pay_transfer) { LR('รับโอน', money(b.pay_transfer)); T(b.pay_bank ? 'โอนเข้า ' + b.pay_bank : '', { s: 18, wrap: 1 }); }
+  if (b.pay_transfer) { LR('รับโอน', money(b.pay_transfer)); T(b.pay_bank ? 'โอนเข้า ' + b.pay_bank : '', { s: 18, wrap: 1 }); if (b.pay_account) T(xfLine(b), { s: 20, b: 1 }); }
   if (b.note) T('หมายเหตุ: ' + b.note, { s: 18, wrap: 1 });
   const mc = meltConsent(b), mcIm = mc ? await imgLoad(mc.img) : null;
   if (mc) { HR(); T('1. ยินยอมให้ฝน/หลอม (ก่อนหลอม)', { b: 1, s: 20 }); if (mcIm) { const fp = isFinger(mc.img); SP(6); ops.push({ k: 'img', im: mcIm, w: fp ? 200 : 230, maxh: fp ? 230 : 90 }); SP(fp ? 4 : -26); } ops.push({ k: 'sign', a: 'ลงชื่อ', r: 'ลูกค้า' }); T(thDateTime(mc.at), { s: 18, c: 1 }); }
@@ -1939,7 +2107,7 @@ async function loadBills(date) {
   }
   const map = new Map();
   server.forEach(b => map.set(b.id, { ...b, synced: true }));
-  local.forEach(r => { if (!map.has(r.id)) map.set(r.id, { ...r.payload, bill_no: r.bill_no, synced: r.synced, error: r.error, status: 'ok', localOnly: true }); });
+  local.forEach(r => { if (!map.has(r.id)) map.set(r.id, { ...r.payload, bill_no: r.bill_no, synced: r.synced, error: r.error, status: 'ok', localOnly: true }); if (r.xfer) Object.assign(map.get(r.id), { transferred_at: map.get(r.id).transferred_at || r.xfer.at, has_slip: map.get(r.id).has_slip || !!r.xfer.slip }); });
   return { bills: Array.from(map.values()).sort((a, b) => b.created_at.localeCompare(a.created_at)), fromServer };
 }
 async function renderBillsLegacy() {
@@ -1952,7 +2120,7 @@ async function renderBillsLegacy() {
   const byMetal = {}; ok.forEach(b => b.items.forEach(it => { const k = it.metal; byMetal[k] = byMetal[k] || { w: 0, a: 0 }; byMetal[k].w += num(it.weight); byMetal[k].a += num(it.amount); }));
   const byPct = {}; ok.forEach(b => b.items.filter(i => i.metal === 'gold').forEach(it => { byPct[it.pct] = (byPct[it.pct] || 0) + num(it.weight); }));
   const M = metals();
-  $('.main').innerHTML = `${isOwner() && S.pendingReq ? `<div class="banner warn">⚠️ มีคำขอยกเลิกบิลรออนุมัติ ${S.pendingReq} รายการ <button class="btn sm" id="goReq">ดู / อนุมัติ</button></div>` : ''}<h1 class="screen-title">สรุป <input type="date" id="bdate" value="${S.billsDate}" max="${bkkDate()}"></h1>
+  $('.main').innerHTML = `${isOwner() && S.pendingReq ? `<div class="banner warn">⚠️ มีคำขอยกเลิกบิลรออนุมัติ ${S.pendingReq} รายการ <button class="btn sm" id="goReq">ดู / อนุมัติ</button></div>` : ''}<h1 class="screen-title">สรุป <input type="date" id="bdate" value="${S.billsDate}" max="${bkkDate()}"></h1><div id="xfTodo"></div>
     ${!fromServer && S.session.token ? '' : ''}
     ${!fromServer ? '<div class="banner warn">ออฟไลน์ — แสดงเฉพาะบิลที่ทำในเครื่องนี้</div>' : ''}
     <div class="kpis">
@@ -1964,12 +2132,13 @@ async function renderBillsLegacy() {
     ${Object.keys(byPct).length ? `<div class="card"><h2>ทองแยกตาม %</h2><div class="pct-bars">${Object.entries(byPct).sort((a, b) => b[0] - a[0]).map(([p, w]) => { const mx = Math.max(...Object.values(byPct)); return `<div class="pb"><span>${p}%</span><div><i style="width:${(w / mx * 100).toFixed(1)}%"></i></div><b>${gram(w)} ก.</b></div>`; }).join('')}</div></div>` : ''}
     <div class="card"><div class="card-h"><h2>บิลรับซื้อ</h2>${S.pending ? `<button class="btn sm" id="syncBtn">ส่งบิลค้าง ${S.pending}</button>` : ''}</div>
     <div class="list">${bills.map(b => `<button class="list-row bill ${b.status === 'void' ? 'void' : ''}" data-id="${b.id}">
-      <div><b>${esc(b.bill_no)}</b> <span class="muted sm">${thTime(b.created_at)} · ${esc(b.staff_code || '')}</span><br><span class="sm">${esc((b.customer || {}).name || '')}</span></div>
+      <div><b>${esc(b.bill_no)}</b>${xfPill(b)} <span class="muted sm">${thTime(b.created_at)} · ${esc(b.staff_code || '')}</span><br><span class="sm">${esc((b.customer || {}).name || '')}</span></div>
       <div class="right"><b>${money(b.total)}</b><br>${b.status === 'void' ? '<span class="pill bad">ยกเลิก</span>' : b.pending_cancel ? '<span class="pill warn">รออนุมัติยกเลิก</span>' : b.synced ? '<span class="pill ok">ส่งแล้ว</span>' : b.error ? `<span class="pill bad" title="${esc(b.error)}">ส่งไม่ได้</span>` : '<span class="pill warn">รอส่ง</span>'}</div></button>`).join('') || '<p class="muted center-t">ยังไม่มีบิล</p>'}</div></div>`;
   $('#bdate').onchange = (e) => { S.billsDate = e.target.value || bkkDate(); renderBills(); };
   const gr = $('#goReq'); if (gr) gr.onclick = () => go('requests');
   const sb = $('#syncBtn'); if (sb) sb.onclick = () => { if (!S.session.token) reLoginModal(); else syncNow(); };
   $$('.bill').forEach(r => r.onclick = () => billDetail(bills.find(b => b.id === r.dataset.id)));
+  loadXfTodo();
 }
 function cancelCfg() { return Object.assign({ enabled: false, limit: 20000, today_only: true }, (S.settings && S.settings.cancel) || {}); }
 function canCancel(b) {
@@ -2001,7 +2170,13 @@ function billDetail(b) {
     <div class="row end"><button class="btn ghost" onclick="closeModal()">ปิด</button>
     ${can ? '<button class="btn danger" id="voidBtn">ยกเลิกบิล</button>' : ''}
     <button class="btn ghost" id="csBill" ${b.consent && b.consent.melt ? '' : 'hidden'}>ใบยินยอมหลอม</button>
+    ${b.pay_account && b.status !== 'void' ? `${isOwner() && b.synced && b.transferred_at ? '<button class="btn ghost" id="xfUndo">ย้อนเป็นรอโอน</button>' : ''}<button class="btn ${b.transferred_at && b.has_slip ? 'ghost' : 'gold'}" id="xfBtn">${!b.transferred_at ? 'โอนแล้ว / แนบสลิป' : b.has_slip ? '📎 ดูสลิป' : '📎 แนบสลิป'}</button>` : ''}
     <button class="btn" id="reprint">พิมพ์ซ้ำ</button></div>`, { wide: true });
+  if ($('#xfBtn')) $('#xfBtn').onclick = () => b.transferred_at && b.has_slip && b.synced ? slipView(b, staff) : transferModal(b, staff);
+  if ($('#xfUndo')) $('#xfUndo').onclick = async () => {
+    if (!confirm(`ย้อนบิล ${b.bill_no} กลับเป็น "รอโอน"?${b.has_slip ? '\nรูปสลิปที่แนบไว้จะถูกลบ' : ''}`)) return;
+    try { await api('unmark_bill_transferred', { p_token: S.session.token, p_id: b.id }); toast('ย้อนเป็นรอโอนแล้ว'); closeModal(); renderBills(); } catch (e) { toast(errText(e), 'err'); }
+  };
   $('#csBill').onclick = () => consentView(b, 'melt');
   $('#modal .modal').classList.add('a4m'); const fit = a4Fit($('#a4v'));
   let sigLoad = null;
@@ -2745,7 +2920,7 @@ async function renderBills() {
     sub: `🎫 ${e.pawnshop || ''} เลขที่ ${e.ticket_no || ''} · ${e.item_desc || ''}${e.customer_name ? ' · ' + e.customer_name : ''}`, amt: e.cash_dir > 0 ? num(e.amount) : -num(e.amount), amtSub: num(e.cash) ? (num(e.cash) === num(e.amount) ? 'เงินสด' : `สด ${money(e.cash)}`) : 'โอน' }));
   d.bills.filter(b => b.kind !== 'pawn').forEach(b => ev.push({ kind: b.status === 'void' ? 'void' : 'buy', group: 'buy', at: b.created_at, ref: 'bill', id: b.id, title: `รับซื้อ ${b.bill_no}`, staff: b.staff_code + (b.approved_code ? ` · อนุมัติโดย ${b.approved_code}` : ''),
     sub: b.status === 'void' ? `เหตุผล: ${b.void_reason || '-'}` : `${b.customer_name || ''} · ${(b.items || []).map(i => `${M[i.metal] ? M[i.metal].label : i.metal} ${i.pct}% ${gram(i.weight)} ก.${i.destination ? ' · ' + (DEST_LABEL[i.destination] || '') : ''}`).join(', ')}`,
-    amt: -num(b.total), amtSub: b.status === 'void' ? '' : (num(b.pay_cash) && num(b.pay_transfer) ? `สด ${money(b.pay_cash)} · โอน ${money(b.pay_transfer)}` : num(b.pay_cash) ? 'เงินสด' : 'โอน'), voided: b.status === 'void' }));
+    amt: -num(b.total), amtSub: b.status === 'void' ? '' : (num(b.pay_cash) && num(b.pay_transfer) ? `สด ${money(b.pay_cash)} · โอน ${money(b.pay_transfer)}` : num(b.pay_cash) ? 'เงินสด' : 'โอน'), voided: b.status === 'void', pill: xfPill(bills.find(x => x.id === b.id)) }));
   d.melts.forEach(m => ev.push({ kind: 'melt', group: 'melt', at: m.created_at, ref: 'melt', id: m.id, title: `${m.source === 'merge' ? 'รวมก้อน' : 'หลอม'} ${m.lot_no}`, staff: m.staff_code,
     sub: `${m.source === 'merge' ? 'รวมหลายก้อน' : `${m.item_count} รายการ`} → ${gram(m.out_weight)} ก. @ ${m.measured_pct}% · ${m.within_tolerance ? 'ในเกณฑ์' : 'เกินเกณฑ์'}${m.status === 'cancelled' ? ' · ยกเลิกแล้ว' : ''}`,
     amt: num(m.melt_cost) ? -num(m.melt_cost) : null, amtSub: num(m.melt_cost) ? 'ค่าหลอม' : '', voided: m.status === 'cancelled' }));
@@ -2770,6 +2945,7 @@ async function renderBills() {
   const waitList = (waitFilter === 'shop' ? pendShop : waitFilter === 'ref' ? pendRef : pend);
   $('.main').innerHTML = `${isOwner() && S.pendingReq ? `<div class="banner warn">⚠️ มีคำขอยกเลิกบิลรออนุมัติ ${S.pendingReq} รายการ <button class="btn sm" id="goReq">ดู / อนุมัติ</button></div>` : ''}
   <h1 class="screen-title">สรุป ${modeToggle()} <input type="date" id="bdate" value="${S.billsDate}" max="${bkkDate()}"> <span class="muted sm" style="font-weight:400">อัปเดตล่าสุด ${thTime(d.server_time)}</span> <button class="btn ghost sm" id="sumRefresh">รีเฟรช</button></h1>
+  <div id="xfTodo"></div>
   ${local.length ? `<div class="banner warn">มีบิลในเครื่องนี้ยังไม่ส่งขึ้นระบบ ${local.length} บิล — ยังไม่รวมในตัวเลขด้านล่าง <button class="btn sm" id="syncBtn">ส่งเลย</button></div>` : ''}
   <div class="flow">
     ${V.sales ? `<div class="kpi in"><span>💰 เงินเข้า${S.billsDate === bkkDate() ? 'วันนี้' : ''}</span><b>+${money(inTotal)}</b><small>ขาย/รับเงิน ${inN} รายการ</small></div>` : ''}
@@ -2810,11 +2986,12 @@ async function renderBills() {
   <div class="card"><div class="card-h"><h2>รายการ${S.billsDate === bkkDate() ? 'วันนี้' : ''}</h2><span class="muted sm">${ev.length} รายการ</span></div>
     <div class="filter">${[['all', 'ทั้งหมด'], ['buy', 'รับซื้อ'], ...(V.sales ? [['sell', 'ขาย/รับเงิน']] : []), ['ref', 'โรงสกัด'], ['melt', 'หลอม'], ['noted', 'มีหมายเหตุ']].map(f => `<button data-sf="${f[0]}" class="${sumFilter === f[0] ? 'on' : ''}">${f[1]}</button>`).join('')}</div>
     ${local.map(r => `<div class="tl"><div class="ic buy">⬆</div><div class="body"><b>รับซื้อ ${esc(r.bill_no)}</b> <span class="pill warn">รอส่ง</span> <span class="muted sm">${thTime(r.created_at)} · ${esc(r.payload.staff_code || '')}</span><br><span class="sm">${esc((r.payload.customer || {}).name || '')}</span></div><div class="amt out-t">−${money(r.payload.total)}</div></div>`).join('')}
-    ${evShown.map(e => `<div class="tl"><div class="ic ${ICON[e.kind][0]}">${ICON[e.kind][1]}</div><div class="body"><button class="linkish" data-open="${e.ref}:${e.id}"><b ${e.voided ? 'style="text-decoration:line-through"' : ''}>${esc(e.title)}</b></button>${e.voided ? ' <span class="pill bad">ยกเลิก</span>' : ''} <span class="muted sm">${thTime(e.at)}${e.staff ? ' · ' + esc(e.staff) : ''}</span><br><span class="sm">${esc(e.sub)}</span>
+    ${evShown.map(e => `<div class="tl"><div class="ic ${ICON[e.kind][0]}">${ICON[e.kind][1]}</div><div class="body"><button class="linkish" data-open="${e.ref}:${e.id}"><b ${e.voided ? 'style="text-decoration:line-through"' : ''}>${esc(e.title)}</b></button>${e.voided ? ' <span class="pill bad">ยกเลิก</span>' : ''}${e.pill || ''} <span class="muted sm">${thTime(e.at)}${e.staff ? ' · ' + esc(e.staff) : ''}</span><br><span class="sm">${esc(e.sub)}</span>
       ${notesHtml(e.id)}<button class="addnote" data-note="${e.ref}:${e.id}" data-ntitle="${esc(e.title)}">+ เพิ่มหมายเหตุ</button></div>${amtHtml(e)}</div>`).join('') || (local.length ? '' : '<p class="muted center-t">ไม่มีรายการ</p>')}
   </div>`;
   $('#bdate').onchange = (e) => { S.billsDate = e.target.value || bkkDate(); renderBills(); };
   $('#sumRefresh').onclick = () => renderBills();
+  loadXfTodo();
   bindModeToggle();
   const gr = $('#goReq'); if (gr) gr.onclick = () => go('requests');
   const sb = $('#syncBtn'); if (sb) sb.onclick = () => { if (!S.session.token) reLoginModal(); else syncNow(); };
@@ -3418,7 +3595,7 @@ async function renderAudit() {
   shell('ประวัติการใช้งาน', '<div class="center"><span class="spin big"></span></div>');
   let rows = [];
   try { rows = await api('list_audit', { p_token: S.session.token, p_from: auditDate, p_to: auditDate }); } catch (e) { toast(errText(e), 'err'); }
-  const A = { login: 'เข้าระบบ', logout: 'ออกจากระบบ', pin_wrong: '⚠ ใส่ PIN ผิด', create_bill: 'ทำบิลรับซื้อ', void_bill: '⚠ ยกเลิกบิล', create_melt: 'หลอมก้อน', add_note: '📝 เพิ่มหมายเหตุ', create_sale: 'บันทึกการขาย', merge_melts: 'รวมก้อน', send_refinery: 'ส่งโรงสกัด', refinery_report: 'บันทึกผลวิเคราะห์', settle_refinery: 'สรุปขายโรงสกัด', cancel_refinery: '⚠ ยกเลิกการส่งโรงสกัด', sale_paid: 'รับเงินจากการขาย', cancel_sale: '⚠ ยกเลิกการขาย', add_sale_doc: 'แนบเอกสารขาย', cancel_melt: '⚠ ยกเลิกการหลอม', request_cancel: 'ขอยกเลิกบิล', reject_cancel: 'ไม่อนุมัติคำขอยกเลิก', withdraw_cancel: 'ถอนคำขอยกเลิก', save_setting: 'แก้การตั้งค่า', add_staff: 'เพิ่มพนักงาน', reset_pin: 'รีเซ็ต PIN', set_staff_active: 'เปิด/ปิดพนักงาน', change_pin: 'เปลี่ยน PIN', set_nickname: 'เปลี่ยนชื่อเล่น', register_device: 'ลงทะเบียนเครื่อง', setup_owner: 'ตั้งค่าร้าน' };
+  const A = { login: 'เข้าระบบ', logout: 'ออกจากระบบ', pin_wrong: '⚠ ใส่ PIN ผิด', create_bill: 'ทำบิลรับซื้อ', bill_transferred: 'โอนเงินให้ลูกค้าแล้ว', bill_slip: 'แนบสลิปโอนเงิน', bill_untransferred: '⚠ ย้อนบิลเป็นรอโอน', approve_transfer_name: '⚠ ยืนยันโอนบัญชีชื่อไม่ตรง', void_bill: '⚠ ยกเลิกบิล', create_melt: 'หลอมก้อน', add_note: '📝 เพิ่มหมายเหตุ', create_sale: 'บันทึกการขาย', merge_melts: 'รวมก้อน', send_refinery: 'ส่งโรงสกัด', refinery_report: 'บันทึกผลวิเคราะห์', settle_refinery: 'สรุปขายโรงสกัด', cancel_refinery: '⚠ ยกเลิกการส่งโรงสกัด', sale_paid: 'รับเงินจากการขาย', cancel_sale: '⚠ ยกเลิกการขาย', add_sale_doc: 'แนบเอกสารขาย', cancel_melt: '⚠ ยกเลิกการหลอม', request_cancel: 'ขอยกเลิกบิล', reject_cancel: 'ไม่อนุมัติคำขอยกเลิก', withdraw_cancel: 'ถอนคำขอยกเลิก', save_setting: 'แก้การตั้งค่า', add_staff: 'เพิ่มพนักงาน', reset_pin: 'รีเซ็ต PIN', set_staff_active: 'เปิด/ปิดพนักงาน', change_pin: 'เปลี่ยน PIN', set_nickname: 'เปลี่ยนชื่อเล่น', register_device: 'ลงทะเบียนเครื่อง', setup_owner: 'ตั้งค่าร้าน' };
   $('.main').innerHTML = `<h1 class="screen-title">ประวัติ <input type="date" id="adate" value="${auditDate}" max="${bkkDate()}"></h1>
     <div class="card list">${rows.map(r => `<div class="list-row ${/wrong|void/.test(r.action) ? 'warnrow' : ''}"><div><b>${esc(A[r.action] || r.action)}</b> <span class="muted sm">${esc(r.staff_code || '')} · เครื่อง ${esc(r.device_id || '-')}</span><br><span class="sm muted">${esc(r.detail ? Object.entries(r.detail).filter(([k, v]) => k !== 'value' && v != null).map(([k, v]) => `${k}: ${typeof v === 'object' ? '…' : v}`).join(' · ') : '')}</span></div><span class="muted sm">${thTime(r.at)}</span></div>`).join('') || '<p class="muted">ไม่มีรายการ</p>'}</div>`;
   $('#adate').onchange = (e) => { auditDate = e.target.value; renderAudit(); };
